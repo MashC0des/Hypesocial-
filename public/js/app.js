@@ -333,7 +333,10 @@ async function loadProtectedData() {
       state.supabase.from('contact_messages').select('*').order('id', { ascending: false }),
       state.supabase.from('profiles').select('id, name, company, business_description, email, role, created_at').order('created_at', { ascending: false })
     ]);
-    if (!briefsRes.error && briefsRes.data) state.allBriefs = briefsRes.data;
+    if (!briefsRes.error && briefsRes.data) {
+      state.allBriefs = briefsRes.data;
+      state.userBriefs = briefsRes.data.filter(b => b.user_id === state.currentUser.id);
+    }
     if (!inqRes.error && inqRes.data) state.inquiries = inqRes.data;
     if (!clientsRes.error && clientsRes.data) state.clients = clientsRes.data;
   } else {
@@ -905,22 +908,6 @@ const Views = {
     if (!state.currentUser) {
       return Views.login('Please sign in with your Client account to access your dashboard.');
     }
-    if (state.currentUser.role === 'admin') {
-      return `
-        <section>
-          <div class="wrap" style="max-width:620px;">
-            <div class="glass-panel accent-top" style="text-align:center;">
-              <h2>Signed In As Administrator</h2>
-              <p style="opacity:0.85;">You are currently signed in with an agency admin account.</p>
-              <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap; margin-top:18px;">
-                <a class="btn c" href="#/admin">Open Admin Dashboard &rarr;</a>
-                <button class="btn w" onclick="logout()">Sign Out</button>
-              </div>
-            </div>
-          </div>
-        </section>
-      `;
-    }
 
     const defaultService = state.services.find(s => s.title === state.preselectedService) || state.services[0];
     const approvedCount = state.userBriefs.filter(b => b.status === 'Approved').length;
@@ -935,6 +922,7 @@ const Views = {
               <p style="margin:0;">Signed in as <b>${escapeHtml(state.currentUser.name)}</b>${state.currentUser.company ? ` (${escapeHtml(state.currentUser.company)})` : ''}.</p>
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              ${state.currentUser.role === 'admin' ? '<a class="btn sm c" href="#/admin">Admin Panel &rarr;</a>' : ''}
               <button class="btn sm w" onclick="openEditProfileModal()">Edit Business Info</button>
               <button class="btn sm w" onclick="logout()">Sign Out</button>
             </div>
@@ -1099,7 +1087,10 @@ const Views = {
               <h1>Agency Admin Panel</h1>
               <p style="margin:0;">Logged in as <b>${escapeHtml(state.currentUser.name)}</b> &middot; Live Workspace</p>
             </div>
-            <button class="btn sm w" onclick="logout()">Sign Out</button>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <a class="btn sm w" href="#/user">Client View</a>
+              <button class="btn sm w" onclick="logout()">Sign Out</button>
+            </div>
           </div>
 
           <div class="pg-status-bar">
@@ -1362,6 +1353,7 @@ function render() {
 
     if (state.currentUser && state.currentUser.role === 'admin') {
       navLinksHtml += `
+        <a href="#/user" class="nav-link ${viewKey === 'user' ? 'on' : ''}">Client View</a>
         <a href="#/admin" class="nav-link ${viewKey === 'admin' ? 'on' : ''}" style="color:var(--red); font-weight:700;">Admin Dashboard</a>
       `;
     }
@@ -1726,6 +1718,7 @@ async function handleCreateBrief(e) {
   }
 
   state.userBriefs.unshift(data);
+  if (state.currentUser.role === 'admin') state.allBriefs.unshift(data);
   showToast('Project brief submitted!');
   render();
 }
@@ -1773,6 +1766,8 @@ async function handleSaveEditBrief(e, id) {
   modalEl.close();
   const idx = state.userBriefs.findIndex(b => b.id === id);
   if (idx !== -1) state.userBriefs[idx] = data;
+  const adminIdx = state.allBriefs.findIndex(b => b.id === id);
+  if (adminIdx !== -1) state.allBriefs[adminIdx] = data;
   showToast('Brief updated.');
   render();
 }
@@ -1788,6 +1783,7 @@ async function handleDeleteBrief(id) {
   }
 
   state.userBriefs = state.userBriefs.filter(b => b.id !== id);
+  state.allBriefs = state.allBriefs.filter(b => b.id !== id);
   showToast('Brief deleted.');
   render();
 }
