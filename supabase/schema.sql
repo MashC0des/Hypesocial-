@@ -12,11 +12,15 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   business_description TEXT DEFAULT '',
   email TEXT UNIQUE NOT NULL,
   role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+  can_switch_views BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS business_description TEXT DEFAULT '';
+
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS can_switch_views BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- 2. SERVICES TABLE (Publicly readable, Admin manageable)
 CREATE TABLE IF NOT EXISTS public.services (
@@ -157,7 +161,7 @@ CREATE TRIGGER before_brief_write_guard
   BEFORE INSERT OR UPDATE ON public.briefs
   FOR EACH ROW EXECUTE FUNCTION public.guard_brief_write();
 
--- Prevent non-admin users from altering role, id, or email on profiles
+-- Prevent non-admin users from altering role, id, email, or can_switch_views on profiles
 CREATE OR REPLACE FUNCTION public.guard_profile_update()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -169,6 +173,7 @@ BEGIN
     NEW.id := OLD.id;
     NEW.email := OLD.email;
     NEW.role := OLD.role;
+    NEW.can_switch_views := OLD.can_switch_views;
   END IF;
   RETURN NEW;
 END;

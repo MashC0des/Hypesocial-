@@ -277,7 +277,7 @@ async function syncUserProfile(sessionUser) {
 
   const { data: profile, error } = await state.supabase
     .from('profiles')
-    .select('id, name, company, business_description, email, role')
+    .select('id, name, company, business_description, email, role, can_switch_views')
     .eq('id', sessionUser.id)
     .maybeSingle();
 
@@ -286,14 +286,20 @@ async function syncUserProfile(sessionUser) {
   }
 
   const meta = sessionUser.user_metadata || {};
+  const role = profile?.role || 'user';
   state.currentUser = {
     id: sessionUser.id,
     name: profile?.name || meta.name || meta.full_name || sessionUser.email.split('@')[0],
     company: profile?.company || meta.company || '',
     businessDescription: profile?.business_description || meta.business_description || '',
     email: profile?.email || sessionUser.email,
-    role: profile?.role || 'user'
+    role,
+    canSwitchViews: role === 'admin' && Boolean(profile?.can_switch_views)
   };
+}
+
+function canSwitchViews() {
+  return Boolean(state.currentUser?.role === 'admin' && state.currentUser?.canSwitchViews);
 }
 
 async function loadPublicData() {
@@ -908,6 +914,22 @@ const Views = {
     if (!state.currentUser) {
       return Views.login('Please sign in with your Client account to access your dashboard.');
     }
+    if (state.currentUser.role === 'admin' && !canSwitchViews()) {
+      return `
+        <section>
+          <div class="wrap" style="max-width:620px;">
+            <div class="glass-panel accent-top" style="text-align:center;">
+              <h2>Signed In As Administrator</h2>
+              <p style="opacity:0.85;">You are signed in with an admin-only account.</p>
+              <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap; margin-top:18px;">
+                <a class="btn c" href="#/admin">Open Admin Dashboard &rarr;</a>
+                <button class="btn w" onclick="logout()">Sign Out</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      `;
+    }
 
     const defaultService = state.services.find(s => s.title === state.preselectedService) || state.services[0];
     const approvedCount = state.userBriefs.filter(b => b.status === 'Approved').length;
@@ -922,7 +944,7 @@ const Views = {
               <p style="margin:0;">Signed in as <b>${escapeHtml(state.currentUser.name)}</b>${state.currentUser.company ? ` (${escapeHtml(state.currentUser.company)})` : ''}.</p>
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              ${state.currentUser.role === 'admin' ? '<a class="btn sm c" href="#/admin">Admin Panel &rarr;</a>' : ''}
+              ${canSwitchViews() ? '<a class="btn sm c" href="#/admin">Admin Panel &rarr;</a>' : ''}
               <button class="btn sm w" onclick="openEditProfileModal()">Edit Business Info</button>
               <button class="btn sm w" onclick="logout()">Sign Out</button>
             </div>
@@ -1088,7 +1110,7 @@ const Views = {
               <p style="margin:0;">Logged in as <b>${escapeHtml(state.currentUser.name)}</b> &middot; Live Workspace</p>
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <a class="btn sm w" href="#/user">Client View</a>
+              ${canSwitchViews() ? '<a class="btn sm w" href="#/user">Client View</a>' : ''}
               <button class="btn sm w" onclick="logout()">Sign Out</button>
             </div>
           </div>
@@ -1352,8 +1374,12 @@ function render() {
     }
 
     if (state.currentUser && state.currentUser.role === 'admin') {
+      if (canSwitchViews()) {
+        navLinksHtml += `
+          <a href="#/user" class="nav-link ${viewKey === 'user' ? 'on' : ''}">Client View</a>
+        `;
+      }
       navLinksHtml += `
-        <a href="#/user" class="nav-link ${viewKey === 'user' ? 'on' : ''}">Client View</a>
         <a href="#/admin" class="nav-link ${viewKey === 'admin' ? 'on' : ''}" style="color:var(--red); font-weight:700;">Admin Dashboard</a>
       `;
     }
