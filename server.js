@@ -11,28 +11,32 @@ const ROOT_DIR = __dirname;
 const PUBLIC_DIR = path.resolve(ROOT_DIR, 'public');
 const ENV_PATH = path.resolve(ROOT_DIR, '.env');
 
-function loadEnvFile(filePath) {
-  if (!fs.existsSync(filePath)) return;
-  const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const eqIndex = line.indexOf('=');
-    if (eqIndex === -1) continue;
-    const key = line.slice(0, eqIndex).trim();
-    let val = line.slice(eqIndex + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-      val = val.slice(1, -1);
-    }
-    if (key && !(key in process.env)) {
-      process.env[key] = val;
+function readEnvConfig() {
+  const fileVars = {};
+  if (fs.existsSync(ENV_PATH)) {
+    const lines = fs.readFileSync(ENV_PATH, 'utf8').split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIndex = line.indexOf('=');
+      if (eqIndex === -1) continue;
+      const key = line.slice(0, eqIndex).trim();
+      let val = line.slice(eqIndex + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (key) fileVars[key] = val;
     }
   }
+  return {
+    PORT: process.env.PORT || fileVars.PORT || '3000',
+    SUPABASE_URL: (process.env.SUPABASE_URL || fileVars.SUPABASE_URL || '').trim(),
+    SUPABASE_ANON_KEY: (process.env.SUPABASE_ANON_KEY || fileVars.SUPABASE_ANON_KEY || '').trim()
+  };
 }
 
-loadEnvFile(ENV_PATH);
-
-const PORT = parseInt(process.env.PORT || '3000', 10);
+const startupEnv = readEnvConfig();
+const PORT = parseInt(startupEnv.PORT, 10);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -86,13 +90,14 @@ const server = http.createServer((req, res) => {
   }
 
   if (decodedPath === '/api/config') {
+    const liveEnv = readEnvConfig();
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store'
     });
     res.end(JSON.stringify({
-      supabaseUrl: (process.env.SUPABASE_URL || '').trim(),
-      supabaseAnonKey: (process.env.SUPABASE_ANON_KEY || '').trim()
+      supabaseUrl: liveEnv.SUPABASE_URL,
+      supabaseAnonKey: liveEnv.SUPABASE_ANON_KEY
     }));
     return;
   }
@@ -128,7 +133,8 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
+  const liveEnv = readEnvConfig();
   console.log(`The Hype Social local server running at http://localhost:${PORT}`);
-  const configured = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY);
+  const configured = Boolean(liveEnv.SUPABASE_URL && liveEnv.SUPABASE_ANON_KEY);
   console.log(`Supabase config status: ${configured ? 'Configured via .env' : 'Not configured yet (add SUPABASE_URL & SUPABASE_ANON_KEY to .env)'}`);
 });

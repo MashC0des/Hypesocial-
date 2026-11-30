@@ -103,7 +103,11 @@ BEGIN
   INSERT INTO public.profiles (id, name, company, business_description, email, role)
   VALUES (
     NEW.id,
-    COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data ->> 'name'), ''), SPLIT_PART(NEW.email, '@', 1)),
+    COALESCE(
+      NULLIF(TRIM(NEW.raw_user_meta_data ->> 'name'), ''),
+      NULLIF(TRIM(NEW.raw_user_meta_data ->> 'full_name'), ''),
+      SPLIT_PART(NEW.email, '@', 1)
+    ),
     COALESCE(TRIM(NEW.raw_user_meta_data ->> 'company'), ''),
     COALESCE(TRIM(NEW.raw_user_meta_data ->> 'business_description'), ''),
     LOWER(NEW.email),

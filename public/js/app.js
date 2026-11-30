@@ -176,6 +176,7 @@ const state = {
   adminTab: 'briefs',
   authTab: 'login',
   authNotice: '',
+  authBusy: false,
   contactSubmitted: false,
   contactCooldownUntil: 0,
   preselectedService: ''
@@ -287,7 +288,7 @@ async function syncUserProfile(sessionUser) {
   const meta = sessionUser.user_metadata || {};
   state.currentUser = {
     id: sessionUser.id,
-    name: profile?.name || meta.name || sessionUser.email.split('@')[0],
+    name: profile?.name || meta.name || meta.full_name || sessionUser.email.split('@')[0],
     company: profile?.company || meta.company || '',
     businessDescription: profile?.business_description || meta.business_description || '',
     email: profile?.email || sessionUser.email,
@@ -389,6 +390,7 @@ async function initApp() {
     }
 
     state.supabase.auth.onAuthStateChange(async (event, session) => {
+      if (state.authBusy) return;
       if (session?.user) {
         await syncUserProfile(session.user);
         await loadProtectedData();
@@ -1475,7 +1477,7 @@ async function handleContactSubmit(e) {
 async function handleLogin(e) {
   e.preventDefault();
   if (!state.supabaseConfigured || !state.supabase) {
-    state.authNotice = 'Supabase credentials are not configured yet.';
+    state.authNotice = 'Supabase is not configured on this server. Add SUPABASE_URL and SUPABASE_ANON_KEY in .env (local) or Vercel Environment Variables.';
     render();
     return;
   }
@@ -1486,32 +1488,44 @@ async function handleLogin(e) {
     btn.textContent = 'Signing In...';
   }
 
-  const email = $('#auth-email').value.trim().toLowerCase();
-  const password = $('#auth-pass').value;
+  state.authBusy = true;
+  try {
+    const email = $('#auth-email').value.trim().toLowerCase();
+    const password = $('#auth-pass').value;
 
-  const { data, error } = await state.supabase.auth.signInWithPassword({ email, password });
-  if (error) {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = 'Sign In';
+    const { data, error } = await state.supabase.auth.signInWithPassword({ email, password });
+    if (error) {
+      const lower = (error.message || '').toLowerCase();
+      state.authNotice = lower.includes('email not confirmed')
+        ? 'Your email is not confirmed yet. Click the link in your inbox, or turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email.'
+        : error.message;
+      render();
+      return;
     }
-    state.authNotice = error.message;
-    render();
-    return;
-  }
 
-  state.authNotice = '';
-  await syncUserProfile(data.user);
-  await loadProtectedData();
-  showToast(`Welcome, ${state.currentUser.name}!`);
-  location.hash = state.currentUser.role === 'admin' ? '#/admin' : '#/user';
-  render();
+    state.authNotice = '';
+    await syncUserProfile(data.user);
+    await loadProtectedData();
+    showToast(`Welcome, ${state.currentUser.name}!`);
+    location.hash = state.currentUser.role === 'admin' ? '#/admin' : '#/user';
+    render();
+  } catch (err) {
+    state.authNotice = err?.message || 'Unable to reach Supabase Auth. Please check your connection.';
+    render();
+  } finally {
+    state.authBusy = false;
+    const activeBtn = $('#login-btn');
+    if (activeBtn) {
+      activeBtn.disabled = false;
+      activeBtn.textContent = 'Sign In';
+    }
+  }
 }
 
 async function handleRegister(e) {
   e.preventDefault();
   if (!state.supabaseConfigured || !state.supabase) {
-    state.authNotice = 'Supabase credentials are not configured yet.';
+    state.authNotice = 'Supabase is not configured on this server. Add SUPABASE_URL and SUPABASE_ANON_KEY in .env (local) or Vercel Environment Variables.';
     render();
     return;
   }
@@ -1522,44 +1536,60 @@ async function handleRegister(e) {
     btn.textContent = 'Creating Account...';
   }
 
-  const name = $('#reg-name').value.trim();
-  const company = $('#reg-co').value.trim();
-  const businessDescription = $('#reg-biz-desc').value.trim();
-  const email = $('#reg-email').value.trim().toLowerCase();
-  const password = $('#reg-pass').value;
+  state.authBusy = true;
+  try {
+    const name = $('#reg-name').value.trim();
+    const company = $('#reg-co').value.trim();
+    const businessDescription = $('#reg-biz-desc').value.trim();
+    const email = $('#reg-email').value.trim().toLowerCase();
+    const password = $('#reg-pass').value;
 
-  const { data, error } = await state.supabase.auth.signUp({
-    email,
-    password,
-    options: {
-      data: { name, company, business_description: businessDescription }
+    const { data, error } = await state.supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { name, company, business_description: businessDescription }
+      }
+    });
+
+    if (error) {
+      const lower = (error.message || '').toLowerCase();
+      state.authNotice = lower.includes('rate limit')
+        ? 'Email rate limit exceeded on Supabase free tier. Turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email and try again.'
+        : error.message;
+      render();
+      return;
     }
-  });
 
-  if (error) {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = 'Create Account';
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      state.authTab = 'login';
+      state.authNotice = 'An account with this email already exists. Please sign in instead.';
+      render();
+      return;
     }
-    const lower = (error.message || '').toLowerCase();
-    state.authNotice = lower.includes('rate limit')
-      ? 'Email rate limit exceeded on Supabase free tier. Turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email and try again.'
-      : error.message;
-    render();
-    return;
-  }
 
-  if (data.session?.user) {
-    state.authNotice = '';
-    await syncUserProfile(data.session.user);
-    await loadProtectedData();
-    showToast('Client account created!');
-    location.hash = '#/user';
+    if (data.session?.user) {
+      state.authNotice = '';
+      await syncUserProfile(data.session.user);
+      await loadProtectedData();
+      showToast('Client account created!');
+      location.hash = '#/user';
+      render();
+    } else {
+      state.authTab = 'login';
+      state.authNotice = 'Account created! Check your email inbox to confirm your address (or turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email for instant login).';
+      render();
+    }
+  } catch (err) {
+    state.authNotice = err?.message || 'Unable to reach Supabase Auth. Please check your connection.';
     render();
-  } else {
-    state.authTab = 'login';
-    state.authNotice = 'Account created! Please check your email inbox to confirm your address, then sign in.';
-    render();
+  } finally {
+    state.authBusy = false;
+    const activeBtn = $('#reg-btn');
+    if (activeBtn) {
+      activeBtn.disabled = false;
+      activeBtn.textContent = 'Create Account';
+    }
   }
 }
 
