@@ -65,6 +65,33 @@ function sendSecurityHeaders(res) {
   }
 }
 
+const RATE_LIMIT_STORE = new Map();
+
+function getClientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || req.socket?.remoteAddress || 'unknown';
+}
+
+function checkServerRateLimit(key, maxRequests, windowMs) {
+  const now = Date.now();
+  if (RATE_LIMIT_STORE.size > 5000) {
+    for (const [k, entry] of RATE_LIMIT_STORE.entries()) {
+      if (now - entry.windowStart >= windowMs) RATE_LIMIT_STORE.delete(k);
+    }
+  }
+  const existing = RATE_LIMIT_STORE.get(key);
+  if (!existing || now - existing.windowStart >= windowMs) {
+    RATE_LIMIT_STORE.set(key, { count: 1, windowStart: now });
+    return { allowed: true, retryAfter: 0, remaining: maxRequests - 1 };
+  }
+  if (existing.count >= maxRequests) {
+    const retryAfter = Math.max(1, Math.ceil((windowMs - (now - existing.windowStart)) / 1000));
+    return { allowed: false, retryAfter, remaining: 0 };
+  }
+  existing.count += 1;
+  return { allowed: true, retryAfter: 0, remaining: Math.max(0, maxRequests - existing.count) };
+}
+
 const server = http.createServer((req, res) => {
   sendSecurityHeaders(res);
 
@@ -89,7 +116,25 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (decodedPath === '/api/config') {
+  const clientIp = getClientIp(req);
+  const isConfigPath = decodedPath === '/api/config';
+  const rl = checkServerRateLimit(
+    `${clientIp}:${isConfigPath ? 'config' : 'static'}`,
+    isConfigPath ? 30 : 120,
+    60000
+  );
+  res.setHeader('X-RateLimit-Limit', String(isConfigPath ? 30 : 120));
+  res.setHeader('X-RateLimit-Remaining', String(rl.remaining));
+  if (!rl.allowed) {
+    res.writeHead(429, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Retry-After': String(rl.retryAfter)
+    });
+    res.end('Too Many Requests');
+    return;
+  }
+
+  if (isConfigPath) {
     const liveEnv = readEnvConfig();
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',

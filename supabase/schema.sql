@@ -79,6 +79,20 @@ CREATE TABLE IF NOT EXISTS public.contact_messages (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 6. SITE SETTINGS TABLE (Singleton public contact details, Admin editable)
+CREATE TABLE IF NOT EXISTS public.site_settings (
+  id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  contact_email TEXT NOT NULL DEFAULT 'hello@hypesocial.in',
+  contact_phone TEXT NOT NULL DEFAULT '+91 (0261) 400-8822',
+  contact_address TEXT NOT NULL DEFAULT 'VIP Road, Vesu, Surat, Gujarat 395007, India',
+  contact_hours TEXT NOT NULL DEFAULT 'Monday – Saturday, 10:00 AM – 7:00 PM IST',
+  instagram_url TEXT NOT NULL DEFAULT 'https://instagram.com',
+  linkedin_url TEXT NOT NULL DEFAULT 'https://linkedin.com',
+  twitter_url TEXT NOT NULL DEFAULT 'https://twitter.com',
+  whatsapp_url TEXT NOT NULL DEFAULT 'https://whatsapp.com',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- ==============================================================================
 -- HELPER FUNCTIONS & TRIGGERS
 -- ==============================================================================
@@ -136,13 +150,17 @@ CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
--- Prevent non-admin users from forging status/admin_note/ownership on briefs
+-- Prevent non-admin users from forging status/admin_note/ownership/fixed-package budget & rate limit brief inserts
 CREATE OR REPLACE FUNCTION public.guard_brief_write()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+  matched_inr TEXT;
+  matched_usd TEXT;
+  recent_count INT;
 BEGIN
   IF public.is_admin()
      OR auth.role() = 'service_role'
@@ -151,15 +169,41 @@ BEGIN
   END IF;
 
   IF TG_OP = 'INSERT' THEN
+    SELECT COUNT(*) INTO recent_count
+    FROM public.briefs
+    WHERE user_id = auth.uid() AND created_at > NOW() - INTERVAL '10 minutes';
+    IF recent_count >= 5 THEN
+      RAISE EXCEPTION 'Rate limit exceeded. Please wait before submitting another brief.';
+    END IF;
+
     NEW.user_id := auth.uid();
     NEW.user_email := COALESCE(NULLIF(LOWER(TRIM(auth.jwt() ->> 'email')), ''), NEW.user_email);
     NEW.status := 'Submitted';
     NEW.admin_note := 'Brief received. Under review by The Hype Social team.';
+
+    -- Lock budget to authoritative package pricing when a fixed service is chosen
+    SELECT price_inr, price_usd
+      INTO matched_inr, matched_usd
+    FROM public.services
+    WHERE LOWER(TRIM(title)) = LOWER(TRIM(NEW.service))
+    LIMIT 1;
+
+    IF FOUND THEN
+      IF NULLIF(TRIM(matched_usd), '') IS NOT NULL
+         AND TRIM(matched_usd) <> TRIM(matched_inr)
+         AND LOWER(matched_usd) NOT LIKE '%custom%' THEN
+        NEW.budget := TRIM(matched_inr) || ' / ' || TRIM(matched_usd);
+      ELSE
+        NEW.budget := TRIM(matched_inr);
+      END IF;
+    END IF;
   ELSE
     NEW.status := OLD.status;
     NEW.admin_note := OLD.admin_note;
     NEW.user_id := OLD.user_id;
     NEW.user_email := OLD.user_email;
+    NEW.service := OLD.service;
+    NEW.budget := OLD.budget;
   END IF;
   RETURN NEW;
 END;
@@ -198,17 +242,71 @@ CREATE TRIGGER before_profile_update_guard
   BEFORE UPDATE ON public.profiles
   FOR EACH ROW EXECUTE FUNCTION public.guard_profile_update();
 
--- Force safe initial status on public contact form submissions
+-- Enforce maximum 4 admin accounts across inserts and updates
+CREATE OR REPLACE FUNCTION public.enforce_admin_limit()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  admin_count INT;
+BEGIN
+  IF NEW.role = 'admin' AND (TG_OP = 'INSERT' OR OLD.role IS DISTINCT FROM 'admin') THEN
+    SELECT COUNT(*) INTO admin_count
+    FROM public.profiles
+    WHERE role = 'admin';
+
+    IF admin_count >= 4 THEN
+      RAISE EXCEPTION 'Maximum limit of 4 admin accounts reached.';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS before_profile_admin_limit ON public.profiles;
+CREATE TRIGGER before_profile_admin_limit
+  BEFORE INSERT OR UPDATE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_admin_limit();
+
+-- Force safe initial status & rate limit public contact form submissions
 CREATE OR REPLACE FUNCTION public.guard_contact_insert()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+  email_recent INT;
+  email_hourly INT;
+  global_recent INT;
 BEGIN
-  IF NOT public.is_admin() THEN
-    NEW.status := 'New';
+  IF public.is_admin()
+     OR auth.role() = 'service_role'
+     OR (auth.uid() IS NULL AND session_user <> 'authenticator') THEN
+    RETURN NEW;
   END IF;
+
+  NEW.email := LOWER(TRIM(NEW.email));
+  NEW.status := 'New';
+
+  SELECT COUNT(*) INTO email_recent
+  FROM public.contact_messages
+  WHERE LOWER(TRIM(email)) = NEW.email AND created_at > NOW() - INTERVAL '60 seconds';
+
+  SELECT COUNT(*) INTO email_hourly
+  FROM public.contact_messages
+  WHERE LOWER(TRIM(email)) = NEW.email AND created_at > NOW() - INTERVAL '1 hour';
+
+  SELECT COUNT(*) INTO global_recent
+  FROM public.contact_messages
+  WHERE created_at > NOW() - INTERVAL '60 seconds';
+
+  IF email_recent >= 1 OR email_hourly >= 5 OR global_recent >= 20 THEN
+    RAISE EXCEPTION 'Too many inquiries submitted. Please wait before trying again.';
+  END IF;
+
   RETURN NEW;
 END;
 $$;
@@ -251,6 +349,7 @@ ALTER TABLE public.services ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.works ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.briefs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.contact_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.site_settings ENABLE ROW LEVEL SECURITY;
 
 -- PROFILES POLICIES
 DROP POLICY IF EXISTS "Users can view own profile or admin all" ON public.profiles;
@@ -349,6 +448,27 @@ DROP POLICY IF EXISTS "Admins can delete contact inquiries" ON public.contact_me
 CREATE POLICY "Admins can delete contact inquiries"
   ON public.contact_messages FOR DELETE
   USING (public.is_admin());
+
+-- SITE SETTINGS POLICIES (Publicly readable contact details, Admin updatable)
+DROP POLICY IF EXISTS "Anyone can view site settings" ON public.site_settings;
+CREATE POLICY "Anyone can view site settings"
+  ON public.site_settings FOR SELECT
+  USING (TRUE);
+
+DROP POLICY IF EXISTS "Admins can insert site settings" ON public.site_settings;
+CREATE POLICY "Admins can insert site settings"
+  ON public.site_settings FOR INSERT
+  WITH CHECK (public.is_admin());
+
+DROP POLICY IF EXISTS "Admins can update site settings" ON public.site_settings;
+CREATE POLICY "Admins can update site settings"
+  ON public.site_settings FOR UPDATE
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+INSERT INTO public.site_settings (id)
+VALUES (1)
+ON CONFLICT (id) DO NOTHING;
 
 -- ==============================================================================
 -- BACKFILL MISSING PROFILES & PROMOTE PRIMARY ADMIN (mashcodes0@gmail.com)

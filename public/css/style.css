@@ -1385,7 +1385,7 @@ dialog::backdrop {
 }
 
 /* ==============================================================================
-   Social OAuth Divider & Buttons (Google & Facebook)
+   Social OAuth Divider & Button (Google) + Locked Inputs
    ============================================================================== */
 .auth-divider {
   display: flex;
@@ -1409,8 +1409,16 @@ dialog::backdrop {
 
 .oauth-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
   gap: 10px;
+}
+
+.locked-input,
+input[readonly] {
+  background: var(--spec-bg);
+  opacity: 0.85;
+  cursor: not-allowed;
+  font-weight: 700;
 }
 
 .oauth-btn {

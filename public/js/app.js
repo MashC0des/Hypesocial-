@@ -175,12 +175,25 @@ const CORE_SERVICES = [
   }
 ];
 
+const MAX_ADMIN_ACCOUNTS = 4;
+
+const DEFAULT_CONTACT_SETTINGS = {
+  contact_email: 'hello@hypesocial.in',
+  contact_phone: '+91 (0261) 400-8822',
+  contact_address: 'VIP Road, Vesu, Surat, Gujarat 395007, India',
+  contact_hours: 'Monday – Saturday, 10:00 AM – 7:00 PM IST',
+  instagram_url: 'https://instagram.com',
+  linkedin_url: 'https://linkedin.com',
+  twitter_url: 'https://twitter.com',
+  whatsapp_url: 'https://whatsapp.com'
+};
+
 const state = {
   supabase: null,
   supabaseConfigured: false,
   supabaseUrl: '',
   supabaseAnonKey: '',
-  oauthProviders: { google: null, facebook: null },
+  oauthProviders: { google: null },
   loadingData: true,
   currentUser: null,
   services: [...CORE_SERVICES],
@@ -189,6 +202,7 @@ const state = {
   allBriefs: [],
   inquiries: [],
   clients: [],
+  siteSettings: { ...DEFAULT_CONTACT_SETTINGS },
   currencyMode: 'both',
   portalView: '',
   adminTab: 'briefs',
@@ -196,7 +210,6 @@ const state = {
   authNotice: '',
   authBusy: false,
   contactSubmitted: false,
-  contactCooldownUntil: 0,
   preselectedService: ''
 };
 
@@ -204,6 +217,7 @@ const $ = (selector) => document.querySelector(selector);
 const app = $('#app');
 const toastEl = $('#toast');
 const modalEl = $('#modal');
+const memoryRateStore = {};
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -212,6 +226,68 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function sanitizeExternalUrl(url, fallback = 'https://instagram.com') {
+  const raw = String(url || '').trim();
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return fallback;
+}
+
+function formatTelHref(phone) {
+  const cleaned = String(phone || '').replace(/[^\d+]/g, '');
+  return cleaned ? `tel:${cleaned}` : 'tel:+912614008822';
+}
+
+function readRateEntry(key) {
+  try {
+    const raw = localStorage.getItem(`hype_rl_${key}`);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // Fallback to in-memory store when storage is unavailable
+  }
+  return memoryRateStore[key] || { hits: [], blockedUntil: 0 };
+}
+
+function writeRateEntry(key, entry) {
+  memoryRateStore[key] = entry;
+  try {
+    localStorage.setItem(`hype_rl_${key}`, JSON.stringify(entry));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function getRateLimitWaitSeconds(key, maxHits, windowMs) {
+  const now = Date.now();
+  const entry = readRateEntry(key);
+  if (entry.blockedUntil && now < entry.blockedUntil) {
+    return Math.ceil((entry.blockedUntil - now) / 1000);
+  }
+  const recentHits = (entry.hits || []).filter(ts => now - ts < windowMs);
+  if (recentHits.length >= maxHits) {
+    const waitMs = windowMs - (now - recentHits[0]);
+    return Math.max(1, Math.ceil(waitMs / 1000));
+  }
+  return 0;
+}
+
+function recordRateHit(key, maxHits, windowMs, lockoutMs = 0) {
+  const now = Date.now();
+  const entry = readRateEntry(key);
+  const recentHits = (entry.hits || []).filter(ts => now - ts < windowMs);
+  recentHits.push(now);
+  const blockedUntil = (lockoutMs && recentHits.length >= maxHits) ? (now + lockoutMs) : 0;
+  writeRateEntry(key, { hits: recentHits, blockedUntil });
+}
+
+function clearRateEntry(key) {
+  delete memoryRateStore[key];
+  try {
+    localStorage.removeItem(`hype_rl_${key}`);
+  } catch {
+    // Ignore
+  }
 }
 
 function showToast(msg) {
@@ -332,12 +408,14 @@ async function loadPublicData() {
   if (!state.supabaseConfigured || !state.supabase) {
     state.services = [...CORE_SERVICES];
     state.works = [];
+    state.siteSettings = { ...DEFAULT_CONTACT_SETTINGS };
     return;
   }
 
-  const [srvRes, wrkRes] = await Promise.all([
+  const [srvRes, wrkRes, settingsRes] = await Promise.all([
     state.supabase.from('services').select('*').order('sort_order', { ascending: true }).order('id', { ascending: true }),
-    state.supabase.from('works').select('*').order('sort_order', { ascending: true }).order('id', { ascending: true })
+    state.supabase.from('works').select('*').order('sort_order', { ascending: true }).order('id', { ascending: true }),
+    state.supabase.from('site_settings').select('*').eq('id', 1).maybeSingle()
   ]);
 
   if (!srvRes.error && Array.isArray(srvRes.data) && srvRes.data.length > 0) {
@@ -347,6 +425,11 @@ async function loadPublicData() {
   }
   if (!wrkRes.error && Array.isArray(wrkRes.data)) {
     state.works = wrkRes.data;
+  }
+  if (!settingsRes.error && settingsRes.data) {
+    state.siteSettings = { ...DEFAULT_CONTACT_SETTINGS, ...settingsRes.data };
+  } else {
+    state.siteSettings = { ...DEFAULT_CONTACT_SETTINGS };
   }
 }
 
@@ -422,7 +505,6 @@ async function initApp() {
         const settingsJson = await settingsRes.json();
         if (settingsJson?.external) {
           state.oauthProviders.google = Boolean(settingsJson.external.google);
-          state.oauthProviders.facebook = Boolean(settingsJson.external.facebook);
         }
       }
     } catch (err) {
@@ -801,6 +883,7 @@ const Views = {
 
   contact: (params) => {
     const preService = params?.get('service') || state.preselectedService || '';
+    const cfg = state.siteSettings || DEFAULT_CONTACT_SETTINGS;
     return `
       <section>
         <div class="wrap">
@@ -820,19 +903,19 @@ const Views = {
               <div class="contact-info-list">
                 <div class="contact-info-card">
                   <small>Studio Headquarters</small>
-                  <div>VIP Road, Vesu, Surat, Gujarat 395007, India</div>
+                  <div>${escapeHtml(cfg.contact_address)}</div>
                 </div>
                 <div class="contact-info-card">
                   <small>Direct Email</small>
-                  <a href="mailto:hello@hypesocial.in" style="color:var(--text); font-weight:700; text-decoration:none;">hello@hypesocial.in</a>
+                  <a href="mailto:${escapeHtml(cfg.contact_email)}" style="color:var(--text); font-weight:700; text-decoration:none;">${escapeHtml(cfg.contact_email)}</a>
                 </div>
                 <div class="contact-info-card">
                   <small>Phone / WhatsApp</small>
-                  <a href="tel:+912614008822" style="color:var(--text); font-weight:700; text-decoration:none;">+91 (0261) 400-8822</a>
+                  <a href="${escapeHtml(formatTelHref(cfg.contact_phone))}" style="color:var(--text); font-weight:700; text-decoration:none;">${escapeHtml(cfg.contact_phone)}</a>
                 </div>
                 <div class="contact-info-card">
                   <small>Studio Hours</small>
-                  <div>Monday &ndash; Saturday, 10:00 AM &ndash; 7:00 PM IST</div>
+                  <div>${escapeHtml(cfg.contact_hours)}</div>
                 </div>
               </div>
             </div>
@@ -934,13 +1017,7 @@ const Views = {
                 <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
                   <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.2-1.4 3.6-5.5 3.6-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.6-2.5C16.8 3.1 14.6 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12S6.6 21.8 12 21.8c6.9 0 9.6-4.8 9.6-7.3 0-.5-.1-.9-.1-1.3H12z"/>
                 </svg>
-                <span>Google</span>
-              </button>
-              <button type="button" class="oauth-btn" onclick="handleOAuthLogin('facebook')">
-                <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-                  <path fill="#1877F2" d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.99 3.66 9.12 8.44 9.88v-6.99H7.9V12h2.54V9.8c0-2.5 1.49-3.89 3.78-3.89 1.09 0 2.23.2 2.23.2v2.45h-1.26c-1.24 0-1.63.77-1.63 1.56V12h2.77l-.44 2.89h-2.33v6.99C18.34 21.12 22 16.99 22 12z"/>
-                </svg>
-                <span>Facebook</span>
+                <span>Continue with Google</span>
               </button>
             </div>
           </div>
@@ -1125,8 +1202,8 @@ const Views = {
                 `}
 
                 <div id="bf-standard-fields" ${isCustomSelected ? 'hidden' : ''}>
-                  <label>Estimated Budget</label>
-                  <input id="bf-budget" ${isCustomSelected ? '' : 'required'} maxlength="100" placeholder="e.g. ₹7,500/month" value="${escapeHtml(getServiceBudgetLabel(defaultService))}">
+                  <label>Estimated Budget (Locked to Package)</label>
+                  <input id="bf-budget" class="locked-input" readonly ${isCustomSelected ? '' : 'required'} maxlength="100" value="${escapeHtml(getServiceBudgetLabel(defaultService))}" title="Fixed package pricing is locked. Select Custom Plan to propose a custom budget.">
 
                   <label>Deliverables &amp; Requirements</label>
                   <textarea id="bf-deliv" rows="3" ${isCustomSelected ? '' : 'required'} maxlength="3000" placeholder="Describe the deliverables, channels, and timeline you need"></textarea>
@@ -1241,6 +1318,7 @@ const Views = {
             <button class="db-tab-btn ${state.adminTab === 'clients' ? 'active' : ''}" onclick="switchAdminTab('clients')">Users &amp; Access (${state.clients.length})</button>
             <button class="db-tab-btn ${state.adminTab === 'services' ? 'active' : ''}" onclick="switchAdminTab('services')">Services (${state.services.length})</button>
             <button class="db-tab-btn ${state.adminTab === 'works' ? 'active' : ''}" onclick="switchAdminTab('works')">Case Studies (${state.works.length})</button>
+            <button class="db-tab-btn ${state.adminTab === 'settings' ? 'active' : ''}" onclick="switchAdminTab('settings')">Contact Settings</button>
           </div>
 
           ${state.adminTab === 'briefs' ? Views.adminBriefs() : ''}
@@ -1248,6 +1326,7 @@ const Views = {
           ${state.adminTab === 'clients' ? Views.adminClients() : ''}
           ${state.adminTab === 'services' ? Views.adminServices() : ''}
           ${state.adminTab === 'works' ? Views.adminWorks() : ''}
+          ${state.adminTab === 'settings' ? Views.adminSettings() : ''}
         </div>
       </section>
     `;
@@ -1256,6 +1335,7 @@ const Views = {
   adminClients: () => {
     const adminAccounts = state.clients.filter(c => c.role === 'admin');
     const clientAccounts = state.clients.filter(c => c.role !== 'admin');
+    const adminLimitReached = adminAccounts.length >= MAX_ADMIN_ACCOUNTS;
 
     const renderAccountCard = (c) => {
       const isSelf = c.id === state.currentUser?.id;
@@ -1288,10 +1368,10 @@ const Views = {
                 </button>
               ` : ''}
             ` : `
-              <button class="btn sm c" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="0" onclick="handleUpdateUserAccessFromBtn(this)">
+              <button class="btn sm c" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="0" ${adminLimitReached ? 'disabled title="Maximum 4 admin accounts reached"' : ''} onclick="handleUpdateUserAccessFromBtn(this)">
                 Make Admin (Admin-Only)
               </button>
-              <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="1" onclick="handleUpdateUserAccessFromBtn(this)">
+              <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="1" ${adminLimitReached ? 'disabled title="Maximum 4 admin accounts reached"' : ''} onclick="handleUpdateUserAccessFromBtn(this)">
                 Make Admin + Client Switch
               </button>
             `}
@@ -1302,7 +1382,8 @@ const Views = {
 
     return `
       <div>
-        <h2>Admin Accounts (${adminAccounts.length})</h2>
+        <h2>Admin Accounts (${adminAccounts.length} / ${MAX_ADMIN_ACCOUNTS} Max)</h2>
+        ${adminLimitReached ? `<div class="alert-banner info">Admin account limit reached (${adminAccounts.length}/${MAX_ADMIN_ACCOUNTS}). Revoke an existing admin before promoting another account.</div>` : ''}
         ${adminAccounts.length ? adminAccounts.map(renderAccountCard).join('') : '<div class="glass-panel"><p style="margin:0;">No admin accounts found.</p></div>'}
 
         <h2 style="margin-top:30px;">Registered Clients (${clientAccounts.length})</h2>
@@ -1463,7 +1544,74 @@ const Views = {
         </div>
       </div>
     </div>
-  `
+  `,
+
+  adminSettings: () => {
+    const cfg = state.siteSettings || DEFAULT_CONTACT_SETTINGS;
+    return `
+      <div>
+        <h2>Dynamic Contact Us Settings</h2>
+        <p style="font-size:14px; opacity:0.85; margin-bottom:20px;">
+          Updates saved here appear immediately across the Contact page and website footer for all visitors.
+        </p>
+        <div class="two-col">
+          <div class="glass-panel">
+            <h3>Studio Contact Information</h3>
+            <form onsubmit="handleSaveSiteSettings(event)">
+              <label>Direct Contact Email</label>
+              <input id="set-email" type="email" required maxlength="160" value="${escapeHtml(cfg.contact_email)}">
+
+              <label>Phone / WhatsApp Number</label>
+              <input id="set-phone" required maxlength="60" value="${escapeHtml(cfg.contact_phone)}">
+
+              <label>Studio Headquarters Address</label>
+              <input id="set-address" required maxlength="250" value="${escapeHtml(cfg.contact_address)}">
+
+              <label>Studio Hours</label>
+              <input id="set-hours" required maxlength="160" value="${escapeHtml(cfg.contact_hours)}">
+
+              <label>Instagram URL</label>
+              <input id="set-ig" type="url" maxlength="250" value="${escapeHtml(cfg.instagram_url)}">
+
+              <label>LinkedIn URL</label>
+              <input id="set-li" type="url" maxlength="250" value="${escapeHtml(cfg.linkedin_url)}">
+
+              <label>X / Twitter URL</label>
+              <input id="set-tw" type="url" maxlength="250" value="${escapeHtml(cfg.twitter_url)}">
+
+              <label>WhatsApp URL</label>
+              <input id="set-wa" type="url" maxlength="250" value="${escapeHtml(cfg.whatsapp_url)}">
+
+              <button id="save-settings-btn" class="btn c" style="width:100%; margin-top:20px;" type="submit">Save Contact Settings</button>
+            </form>
+          </div>
+
+          <div class="glass-panel accent-left">
+            <h3>Live Preview</h3>
+            <p style="font-size:13px; opacity:0.8;">How visitors currently see your studio contact details:</p>
+            <div class="contact-info-list">
+              <div class="contact-info-card">
+                <small>Studio Headquarters</small>
+                <div>${escapeHtml(cfg.contact_address)}</div>
+              </div>
+              <div class="contact-info-card">
+                <small>Direct Email</small>
+                <div>${escapeHtml(cfg.contact_email)}</div>
+              </div>
+              <div class="contact-info-card">
+                <small>Phone / WhatsApp</small>
+                <div>${escapeHtml(cfg.contact_phone)}</div>
+              </div>
+              <div class="contact-info-card">
+                <small>Studio Hours</small>
+                <div>${escapeHtml(cfg.contact_hours)}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
 };
 
 // ==============================================================================
@@ -1592,7 +1740,41 @@ function render() {
   }
 
   updateThemeIcon();
+  updateFooterContact();
   window.scrollTo(0, 0);
+}
+
+function updateFooterContact() {
+  const cfg = state.siteSettings || DEFAULT_CONTACT_SETTINGS;
+  const emailLink = $('#footer-contact-email');
+  const emailText = $('#footer-contact-email-text');
+  if (emailLink && emailText) {
+    emailLink.href = `mailto:${cfg.contact_email}`;
+    emailText.textContent = cfg.contact_email;
+  }
+
+  const phoneLink = $('#footer-contact-phone');
+  const phoneText = $('#footer-contact-phone-text');
+  if (phoneLink && phoneText) {
+    phoneLink.href = formatTelHref(cfg.contact_phone);
+    phoneText.textContent = cfg.contact_phone;
+  }
+
+  const addrText = $('#footer-contact-address-text');
+  if (addrText) {
+    addrText.textContent = cfg.contact_address;
+  }
+
+  const socialMap = [
+    ['#footer-social-ig', cfg.instagram_url, 'https://instagram.com'],
+    ['#footer-social-li', cfg.linkedin_url, 'https://linkedin.com'],
+    ['#footer-social-tw', cfg.twitter_url, 'https://twitter.com'],
+    ['#footer-social-wa', cfg.whatsapp_url, 'https://whatsapp.com']
+  ];
+  for (const [sel, val, fallback] of socialMap) {
+    const el = $(sel);
+    if (el) el.href = sanitizeExternalUrl(val, fallback);
+  }
 }
 
 // ==============================================================================
@@ -1672,9 +1854,8 @@ async function handleContactSubmit(e) {
     return;
   }
 
-  const now = Date.now();
-  if (now < state.contactCooldownUntil) {
-    const waitSec = Math.ceil((state.contactCooldownUntil - now) / 1000);
+  const waitSec = getRateLimitWaitSeconds('contact', 1, 30000);
+  if (waitSec > 0) {
     showToast(`Please wait ${waitSec}s before sending another inquiry.`);
     return;
   }
@@ -1706,7 +1887,7 @@ async function handleContactSubmit(e) {
     return;
   }
 
-  state.contactCooldownUntil = Date.now() + 15000;
+  recordRateHit('contact', 1, 30000);
   state.contactSubmitted = true;
   showToast('Inquiry sent! We will contact you shortly.');
   render();
@@ -1716,6 +1897,13 @@ async function handleLogin(e) {
   e.preventDefault();
   if (!state.supabaseConfigured || !state.supabase) {
     state.authNotice = 'Supabase is not configured on this server. Add SUPABASE_URL and SUPABASE_ANON_KEY in .env (local) or Vercel Environment Variables.';
+    render();
+    return;
+  }
+
+  const waitSec = getRateLimitWaitSeconds('login', 5, 120000);
+  if (waitSec > 0) {
+    state.authNotice = `Too many failed sign-in attempts. Please wait ${waitSec} seconds before trying again.`;
     render();
     return;
   }
@@ -1733,6 +1921,7 @@ async function handleLogin(e) {
 
     const { data, error } = await state.supabase.auth.signInWithPassword({ email, password });
     if (error) {
+      recordRateHit('login', 5, 120000, 60000);
       const lower = (error.message || '').toLowerCase();
       state.authNotice = lower.includes('email not confirmed')
         ? 'Your email is not confirmed yet. Click the link in your inbox, or turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email.'
@@ -1741,6 +1930,7 @@ async function handleLogin(e) {
       return;
     }
 
+    clearRateEntry('login');
     state.authNotice = '';
     await syncUserProfile(data.user);
     await loadProtectedData();
@@ -1769,6 +1959,13 @@ async function handleRegister(e) {
     return;
   }
 
+  const waitSec = getRateLimitWaitSeconds('register', 2, 60000);
+  if (waitSec > 0) {
+    state.authNotice = `Please wait ${waitSec} seconds before creating another account.`;
+    render();
+    return;
+  }
+
   const btn = $('#reg-btn');
   if (btn) {
     btn.disabled = true;
@@ -1792,6 +1989,7 @@ async function handleRegister(e) {
     });
 
     if (error) {
+      recordRateHit('register', 2, 60000, 30000);
       const lower = (error.message || '').toLowerCase();
       state.authNotice = lower.includes('rate limit')
         ? 'Email rate limit exceeded on Supabase free tier. Turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email and try again.'
@@ -1807,6 +2005,7 @@ async function handleRegister(e) {
       return;
     }
 
+    recordRateHit('register', 2, 60000, 30000);
     if (data.session?.user) {
       state.authNotice = '';
       await syncUserProfile(data.session.user);
@@ -1834,13 +2033,18 @@ async function handleRegister(e) {
 }
 
 async function handleOAuthLogin(provider) {
+  if (provider !== 'google') {
+    state.authNotice = 'Only Google Sign In is enabled.';
+    render();
+    return;
+  }
   if (!state.supabaseConfigured || !state.supabase) {
     state.authNotice = 'Supabase credentials are not configured yet.';
     render();
     return;
   }
 
-  const label = provider.charAt(0).toUpperCase() + provider.slice(1);
+  const label = 'Google';
 
   if (state.supabaseUrl && state.supabaseAnonKey) {
     try {
@@ -1901,6 +2105,12 @@ async function handleSaveProfile(e, source = 'modal') {
   e.preventDefault();
   if (!state.supabase || !state.currentUser) return;
 
+  const waitSec = getRateLimitWaitSeconds('profile', 1, 10000);
+  if (waitSec > 0) {
+    showToast(`Please wait ${waitSec}s before updating your profile again.`);
+    return;
+  }
+
   const prefix = source === 'page' ? '#page-prof' : '#prof';
   const name = $(`${prefix}-name`).value.trim();
   const company = $(`${prefix}-company`).value.trim();
@@ -1916,6 +2126,7 @@ async function handleSaveProfile(e, source = 'modal') {
     return;
   }
 
+  recordRateHit('profile', 1, 10000);
   state.currentUser.name = name;
   state.currentUser.company = company;
   state.currentUser.businessDescription = business_description;
@@ -1946,11 +2157,18 @@ async function handleCreateBrief(e) {
   e.preventDefault();
   if (!state.supabase || !state.currentUser) return;
 
+  const waitSec = getRateLimitWaitSeconds('brief', 1, 15000);
+  if (waitSec > 0) {
+    showToast(`Please wait ${waitSec}s before submitting another brief.`);
+    return;
+  }
+
   const serviceVal = $('#bf-service').value.trim();
   const isCustom = isCustomPlanValue(serviceVal);
+  const matchedService = !isCustom ? state.services.find(s => s.title === serviceVal) : null;
   const budgetVal = isCustom
     ? ($('#bf-custom-budget')?.value.trim() || '')
-    : ($('#bf-budget')?.value.trim() || '');
+    : (matchedService ? getServiceBudgetLabel(matchedService) : ($('#bf-budget')?.value.trim() || ''));
   const delivVal = isCustom
     ? ($('#bf-custom-desc')?.value.trim() || '')
     : ($('#bf-deliv')?.value.trim() || '');
@@ -1984,6 +2202,7 @@ async function handleCreateBrief(e) {
     return;
   }
 
+  recordRateHit('brief', 1, 15000);
   state.preselectedService = '';
   state.userBriefs.unshift(data);
   if (state.currentUser.role === 'admin') state.allBriefs.unshift(data);
@@ -2136,9 +2355,16 @@ function handleUpdateUserAccessFromBtn(btn) {
 }
 
 async function handleUpdateUserAccess(userId, nextRole, nextSwitch) {
-  if (!state.supabase || !state.currentUser || state.currentUser.role !== 'admin' || !userId) return;
+  if (!requireAdminSession() || !userId) return;
   if (userId === state.currentUser.id && nextRole !== 'admin') {
     showToast('You cannot remove your own admin role while signed in.');
+    return;
+  }
+
+  const target = state.clients.find(c => c.id === userId);
+  const currentAdminCount = state.clients.filter(c => c.role === 'admin').length;
+  if (nextRole === 'admin' && target?.role !== 'admin' && currentAdminCount >= MAX_ADMIN_ACCOUNTS) {
+    showToast(`Admin limit reached (${MAX_ADMIN_ACCOUNTS} accounts max). Revoke an existing admin first.`);
     return;
   }
 
@@ -2166,6 +2392,50 @@ async function handleUpdateUserAccess(userId, nextRole, nextSwitch) {
     state.currentUser.canSwitchViews = data.role === 'admin' && Boolean(data.can_switch_views);
   }
   showToast(`Updated ${data.email}: ${data.role}${data.role === 'admin' ? (data.can_switch_views ? ' (Client Switch ON)' : ' (Admin-Only)') : ''}.`);
+  render();
+}
+
+async function handleSaveSiteSettings(e) {
+  e.preventDefault();
+  if (!requireAdminSession()) return;
+
+  const btn = $('#save-settings-btn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Saving...';
+  }
+
+  const payload = {
+    id: 1,
+    contact_email: $('#set-email').value.trim().toLowerCase(),
+    contact_phone: $('#set-phone').value.trim(),
+    contact_address: $('#set-address').value.trim(),
+    contact_hours: $('#set-hours').value.trim(),
+    instagram_url: sanitizeExternalUrl($('#set-ig').value, 'https://instagram.com'),
+    linkedin_url: sanitizeExternalUrl($('#set-li').value, 'https://linkedin.com'),
+    twitter_url: sanitizeExternalUrl($('#set-tw').value, 'https://twitter.com'),
+    whatsapp_url: sanitizeExternalUrl($('#set-wa').value, 'https://whatsapp.com'),
+    updated_at: new Date().toISOString()
+  };
+
+  const { data, error } = await state.supabase
+    .from('site_settings')
+    .upsert(payload, { onConflict: 'id' })
+    .select()
+    .single();
+
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = 'Save Contact Settings';
+  }
+
+  if (error) {
+    showToast(`Could not save contact settings: ${error.message}`);
+    return;
+  }
+
+  state.siteSettings = { ...DEFAULT_CONTACT_SETTINGS, ...data };
+  showToast('Contact Us details updated across website.');
   render();
 }
 
