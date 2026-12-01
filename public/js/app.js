@@ -1193,7 +1193,6 @@ const Views = {
               </p>
               <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap; margin-top:18px;">
                 <a class="btn c" href="#/user">My Briefs &rarr;</a>
-                <a class="btn w" href="#/profile">Profile &rarr;</a>
                 <button class="btn w" onclick="logout()">Sign Out</button>
               </div>
             </div>
@@ -1212,7 +1211,6 @@ const Views = {
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
               ${canSwitchViews() ? '<a class="btn sm w" href="#/user">Client View</a>' : ''}
-              <a class="btn sm w" href="#/profile">Profile</a>
               <button class="btn sm w" onclick="logout()">Sign Out</button>
             </div>
           </div>
@@ -1511,7 +1509,6 @@ function render() {
     if (state.currentUser && state.currentUser.role === 'user') {
       navLinksHtml += `
         <a href="#/user" class="nav-link ${viewKey === 'user' ? 'on' : ''}" style="color:var(--red); font-weight:700;">My Briefs</a>
-        <a href="#/profile" class="nav-link ${viewKey === 'profile' ? 'on' : ''}">Profile</a>
       `;
     }
 
@@ -1522,7 +1519,6 @@ function render() {
         `;
       }
       navLinksHtml += `
-        <a href="#/profile" class="nav-link ${viewKey === 'profile' ? 'on' : ''}">Profile</a>
         <a href="#/admin" class="nav-link ${viewKey === 'admin' ? 'on' : ''}" style="color:var(--red); font-weight:700;">Admin Dashboard</a>
       `;
     }
@@ -1534,7 +1530,12 @@ function render() {
   if (userBox) {
     if (state.currentUser) {
       userBox.innerHTML = `
-        <a href="#/profile" style="font-weight:700; font-size:13px; color:var(--text); text-decoration:none;" title="Open Profile">${escapeHtml(state.currentUser.name)}</a>
+        <a href="#/profile" class="profile-avatar-btn ${viewKey === 'profile' ? 'on' : ''}" title="${escapeHtml(state.currentUser.name)}" aria-label="Account Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+        </a>
         <button class="btn sm w" onclick="logout()">Sign Out</button>
       `;
     } else {
