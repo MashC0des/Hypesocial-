@@ -152,6 +152,7 @@ BEGIN
 
   IF TG_OP = 'INSERT' THEN
     NEW.user_id := auth.uid();
+    NEW.user_email := COALESCE(NULLIF(LOWER(TRIM(auth.jwt() ->> 'email')), ''), NEW.user_email);
     NEW.status := 'Submitted';
     NEW.admin_note := 'Brief received. Under review by The Hype Social team.';
   ELSE
@@ -442,3 +443,18 @@ SELECT * FROM (
     )
 ) AS v(title, price_inr, price_usd, duration, description, features, is_featured, sort_order)
 WHERE NOT EXISTS (SELECT 1 FROM public.services LIMIT 1);
+
+-- Add flagship all-in-one package if not already present (idempotent)
+INSERT INTO public.services (title, price_inr, price_usd, duration, description, features, is_featured, sort_order)
+SELECT
+  'Complete Growth Suite (All-In-One)',
+  '₹15,000/month',
+  '',
+  'Monthly',
+  'Our biggest, everything-covered flagship plan combining Social Media Management, Content Creation, Creative Designing, Meta Ads, Branding Support, and SEO & Digital Strategy.',
+  '["Complete Social Media Management & daily community handling", "Reels & short-form video Content Creation", "Custom Creative Designing for posts, carousels & ads", "Paid Advertising (Meta Ads) campaign setup & optimization", "Brand Identity alignment + SEO & Digital Strategy", "Priority creative director review & unified monthly report"]'::jsonb,
+  TRUE,
+  7
+WHERE NOT EXISTS (
+  SELECT 1 FROM public.services WHERE LOWER(TRIM(title)) = LOWER('Complete Growth Suite (All-In-One)')
+);

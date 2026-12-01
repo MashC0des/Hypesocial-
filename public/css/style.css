@@ -222,6 +222,25 @@ nav {
   transition: color 0.2s ease;
 }
 
+.nav-btn {
+  background: transparent;
+  border: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.custom-plan-box {
+  margin-top: 12px;
+  padding: 14px 16px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--red-glass);
+  background: var(--spec-bg);
+}
+
+[hidden] {
+  display: none !important;
+}
+
 .nav-link::after {
   content: '';
   position: absolute;

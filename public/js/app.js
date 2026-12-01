@@ -155,6 +155,23 @@ const CORE_SERVICES = [
       'Analytics & conversion tracking setup'
     ],
     is_featured: false
+  },
+  {
+    id: 7,
+    title: 'Complete Growth Suite (All-In-One)',
+    price_inr: '₹15,000/month',
+    price_usd: '',
+    duration: 'Monthly',
+    description: 'Our biggest, everything-covered flagship plan combining Social Media Management, Content Creation, Creative Designing, Meta Ads, Branding Support, and SEO & Digital Strategy.',
+    features: [
+      'Complete Social Media Management & daily community handling',
+      'Reels & short-form video Content Creation',
+      'Custom Creative Designing for posts, carousels & ads',
+      'Paid Advertising (Meta Ads) campaign setup & optimization',
+      'Brand Identity alignment + SEO & Digital Strategy',
+      'Priority creative director review & unified monthly report'
+    ],
+    is_featured: true
   }
 ];
 
@@ -173,6 +190,7 @@ const state = {
   inquiries: [],
   clients: [],
   currencyMode: 'both',
+  portalView: '',
   adminTab: 'briefs',
   authTab: 'login',
   authNotice: '',
@@ -422,10 +440,12 @@ async function initApp() {
         await syncUserProfile(session.user);
         await loadProtectedData();
         if (event === 'SIGNED_IN' && (!location.hash || location.hash === '#/login' || location.hash.includes('access_token='))) {
-          location.hash = state.currentUser.role === 'admin' ? '#/admin' : '#/user';
+          state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
+          location.hash = '#/portal';
         }
       } else {
         state.currentUser = null;
+        state.portalView = '';
         state.userBriefs = [];
         state.allBriefs = [];
         state.inquiries = [];
@@ -734,13 +754,14 @@ const Views = {
           <div class="grid">
             ${state.services.map(s => {
               const features = Array.isArray(s.features) ? s.features : [];
-              const targetHref = state.currentUser
-                ? ((state.currentUser.role === 'admin' && !canSwitchViews()) ? '#/admin' : '#/user')
-                : '#/login';
+              const targetHref = state.currentUser ? '#/portal' : '#/login';
               return `
                 <div class="card service-card">
                   <div>
-                    <span class="tag">Duration: ${escapeHtml(s.duration)}</span>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                      <span class="tag">Duration: ${escapeHtml(s.duration)}</span>
+                      ${s.is_featured && String(s.price_inr || '').includes('15,000') ? '<span class="tag" style="background:var(--red); color:#FFFFFF; border-color:var(--red);">All-In-One Plan</span>' : ''}
+                    </div>
                     <h3 style="margin-top:12px;">${escapeHtml(s.title)}</h3>
                     ${renderPriceHtml(s)}
                     <p style="font-size:14px; opacity:0.85;">${escapeHtml(s.description)}</p>
@@ -770,7 +791,7 @@ const Views = {
             </p>
             <div style="display:flex; gap:12px; margin-top:18px; flex-wrap:wrap;">
               <a class="btn c" href="#/contact">Request A Custom Proposal &rarr;</a>
-              ${state.currentUser?.role === 'admin' ? '<a class="btn w" href="#/admin">Manage Services in Admin Panel</a>' : ''}
+              ${state.currentUser?.role === 'admin' ? '<button type="button" class="btn w" onclick="navigatePortal(\'admin\')">Manage Services in Admin Panel</button>' : ''}
             </div>
           </div>
         `}
@@ -946,8 +967,8 @@ const Views = {
               <p style="margin:0;">Manage your account and brand details for The Hype Social.</p>
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              ${isAdmin ? '<a class="btn sm c" href="#/admin">Admin Dashboard &rarr;</a>' : ''}
-              ${(!isAdmin || canSwitchViews()) ? '<a class="btn sm w" href="#/user">My Briefs &rarr;</a>' : ''}
+              ${isAdmin ? '<button type="button" class="btn sm c" onclick="navigatePortal(\'admin\')">Admin Dashboard &rarr;</button>' : ''}
+              ${(!isAdmin || canSwitchViews()) ? '<button type="button" class="btn sm w" onclick="navigatePortal(\'user\')">My Briefs &rarr;</button>' : ''}
               <button class="btn sm w" onclick="logout()">Sign Out</button>
             </div>
           </div>
@@ -1016,7 +1037,7 @@ const Views = {
               <h2>Signed In As Administrator</h2>
               <p style="opacity:0.85;">You are signed in with an admin-only account.</p>
               <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap; margin-top:18px;">
-                <a class="btn c" href="#/admin">Open Admin Dashboard &rarr;</a>
+                <button type="button" class="btn c" onclick="navigatePortal('admin')">Open Admin Dashboard &rarr;</button>
                 <button class="btn w" onclick="logout()">Sign Out</button>
               </div>
             </div>
@@ -1025,7 +1046,10 @@ const Views = {
       `;
     }
 
-    const defaultService = state.services.find(s => s.title === state.preselectedService) || state.services[0];
+    const isCustomSelected = state.preselectedService === 'Custom Plan' || state.preselectedService === 'Custom Scope';
+    const defaultService = isCustomSelected
+      ? null
+      : (state.services.find(s => s.title === state.preselectedService) || state.services[0]);
     const approvedCount = state.userBriefs.filter(b => b.status === 'Approved').length;
     const activeCount = state.userBriefs.filter(b => b.status === 'Submitted' || b.status === 'In Progress').length;
 
@@ -1038,7 +1062,7 @@ const Views = {
               <p style="margin:0;">Signed in as <b>${escapeHtml(state.currentUser.name)}</b>${state.currentUser.company ? ` (${escapeHtml(state.currentUser.company)})` : ''}.</p>
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              ${canSwitchViews() ? '<a class="btn sm c" href="#/admin">Admin Panel &rarr;</a>' : ''}
+              ${canSwitchViews() ? '<button type="button" class="btn sm c" onclick="navigatePortal(\'admin\')">Admin Panel &rarr;</button>' : ''}
               <button class="btn sm w" onclick="openEditProfileModal()">Edit Business Info</button>
               <button class="btn sm w" onclick="logout()">Sign Out</button>
             </div>
@@ -1094,17 +1118,27 @@ const Views = {
                         ${escapeHtml(s.title)} &mdash; ${escapeHtml(getServiceBudgetLabel(s))}
                       </option>
                     `).join('')}
-                    <option value="Custom Scope" data-budget="">Custom Scope</option>
+                    <option value="Custom Plan" data-budget="" ${isCustomSelected ? 'selected' : ''}>Custom Plan (Tailored Scope)</option>
                   </select>
                 ` : `
-                  <input id="bf-service" required maxlength="180" placeholder="e.g. Social Media Management or Custom Retainer" value="${escapeHtml(state.preselectedService || '')}">
+                  <input id="bf-service" required maxlength="180" placeholder="e.g. Social Media Management or Custom Plan" value="${escapeHtml(state.preselectedService || '')}">
                 `}
 
-                <label>Estimated Budget</label>
-                <input id="bf-budget" required maxlength="100" placeholder="e.g. ₹7,500/month" value="${escapeHtml(getServiceBudgetLabel(defaultService))}">
+                <div id="bf-standard-fields" ${isCustomSelected ? 'hidden' : ''}>
+                  <label>Estimated Budget</label>
+                  <input id="bf-budget" ${isCustomSelected ? '' : 'required'} maxlength="100" placeholder="e.g. ₹7,500/month" value="${escapeHtml(getServiceBudgetLabel(defaultService))}">
 
-                <label>Deliverables &amp; Requirements</label>
-                <textarea id="bf-deliv" rows="3" required maxlength="3000" placeholder="Describe the deliverables, channels, and timeline you need"></textarea>
+                  <label>Deliverables &amp; Requirements</label>
+                  <textarea id="bf-deliv" rows="3" ${isCustomSelected ? '' : 'required'} maxlength="3000" placeholder="Describe the deliverables, channels, and timeline you need"></textarea>
+                </div>
+
+                <div id="bf-custom-fields" class="custom-plan-box" ${isCustomSelected ? '' : 'hidden'}>
+                  <label>Custom Plan Expected Budget</label>
+                  <input id="bf-custom-budget" ${isCustomSelected ? 'required' : ''} maxlength="100" placeholder="e.g. ₹12,000/month or ₹25,000 one-time">
+
+                  <label>Custom Plan Description</label>
+                  <textarea id="bf-custom-desc" rows="4" ${isCustomSelected ? 'required' : ''} maxlength="3000" placeholder="Describe your custom plan deliverables, platforms, goals, and timeline"></textarea>
+                </div>
 
                 <button class="btn c" style="width:100%; margin-top:18px;" type="submit">Send Brief To Agency</button>
               </form>
@@ -1152,53 +1186,9 @@ const Views = {
     `;
   },
 
-  adminLogin: () => `
-    <section>
-      <div class="wrap" style="max-width:480px;">
-        <div class="glass-panel accent-top">
-          <div style="text-align:center; margin-bottom:22px;">
-            <span class="tag" style="margin-bottom:10px;">Agency Access Only</span>
-            <h1 style="font-size:clamp(32px, 5vw, 44px); margin-bottom:8px;">Admin Sign In</h1>
-            <p style="margin:0; font-size:14px; opacity:0.8;">Sign in with an authorized administrator email.</p>
-          </div>
-          ${state.authNotice ? `<div class="alert-banner info">${escapeHtml(state.authNotice)}</div>` : ''}
-          <form onsubmit="handleLogin(event)">
-            <label>Admin Email</label>
-            <input id="auth-email" type="email" required maxlength="160" autocomplete="email" placeholder="admin@company.com">
-            <label>Password</label>
-            <input id="auth-pass" type="password" required maxlength="128" autocomplete="current-password" placeholder="Enter your password">
-            <button id="login-btn" class="btn c" style="width:100%; margin-top:22px;" type="submit">Sign In To Admin Panel</button>
-          </form>
-        </div>
-      </div>
-    </section>
-  `,
-
   admin: () => {
-    if (!state.currentUser) {
-      return Views.adminLogin();
-    }
-    if (state.currentUser.role !== 'admin') {
-      return `
-        <section>
-          <div class="wrap" style="max-width:600px;">
-            <div class="glass-panel accent-top" style="text-align:center;">
-              <h2>Access Restricted</h2>
-              <p style="opacity:0.88;">
-                This area is restricted to authorized agency administrators.<br>
-                Signed in as <b>${escapeHtml(state.currentUser.email)}</b> (Role: <b>${escapeHtml(state.currentUser.role)}</b>).
-              </p>
-              <p style="font-size:13px; opacity:0.75;">
-                If this email should have admin access, promote it in Supabase SQL Editor or ask an existing admin to enable it under <b>Users &amp; Access</b>.
-              </p>
-              <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap; margin-top:18px;">
-                <a class="btn c" href="#/user">My Briefs &rarr;</a>
-                <button class="btn w" onclick="logout()">Sign Out</button>
-              </div>
-            </div>
-          </div>
-        </section>
-      `;
+    if (!state.currentUser || state.currentUser.role !== 'admin') {
+      return Views.home();
     }
 
     return `
@@ -1210,7 +1200,7 @@ const Views = {
               <p style="margin:0;">Logged in as <b>${escapeHtml(state.currentUser.name)}</b> (${escapeHtml(state.currentUser.email)}) &middot; Live Workspace</p>
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              ${canSwitchViews() ? '<a class="btn sm w" href="#/user">Client View</a>' : ''}
+              ${canSwitchViews() ? '<button type="button" class="btn sm w" onclick="navigatePortal(\'user\')">Client View</button>' : ''}
               <button class="btn sm w" onclick="logout()">Sign Out</button>
             </div>
           </div>
@@ -1479,23 +1469,81 @@ const Views = {
 // ==============================================================================
 // 5. MASTER RENDER & ROUTER
 // ==============================================================================
+function replaceHashSilently(hash) {
+  if (location.hash === hash) return;
+  if (typeof window !== 'undefined' && window.history?.replaceState) {
+    window.history.replaceState(null, '', hash);
+  }
+  location.hash = hash;
+}
+
+function navigatePortal(view) {
+  if (!state.currentUser) {
+    location.hash = '#/login';
+    return;
+  }
+  const isAdmin = state.currentUser.role === 'admin';
+  if (view === 'admin' && !isAdmin) {
+    view = 'user';
+  }
+  if (view === 'user' && isAdmin && !canSwitchViews()) {
+    view = 'admin';
+  }
+  state.portalView = view;
+  if (location.hash !== '#/portal') {
+    location.hash = '#/portal';
+  } else {
+    render();
+  }
+}
+
 function render() {
   const { route, params } = getHashInfo();
-  const validRoutes = ['home', 'services', 'about', 'contact', 'login', 'profile', 'user', 'admin'];
+  const validRoutes = ['home', 'services', 'about', 'contact', 'login', 'portal'];
   let viewKey = validRoutes.includes(route) ? route : 'home';
 
-  if ((viewKey === 'user' || viewKey === 'profile') && !state.currentUser) {
-    viewKey = 'login';
-  } else if (viewKey === 'login' && state.currentUser) {
-    viewKey = state.currentUser.role === 'admin' ? 'admin' : 'user';
-  }
-
-  if (!location.hash) {
-    location.hash = '#/home';
+  if (!validRoutes.includes(route) || !location.hash) {
     viewKey = 'home';
+    replaceHashSilently('#/home');
   }
 
-  app.innerHTML = viewKey === 'contact' ? Views.contact(params) : Views[viewKey]();
+  if (viewKey === 'portal' && !state.currentUser) {
+    viewKey = 'login';
+    replaceHashSilently('#/login');
+  } else if (viewKey === 'login' && state.currentUser) {
+    viewKey = 'portal';
+    if (!state.portalView) {
+      state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
+    }
+    replaceHashSilently('#/portal');
+  }
+
+  let activePortalTab = '';
+  let contentHtml = '';
+  if (viewKey === 'contact') {
+    contentHtml = Views.contact(params);
+  } else if (viewKey === 'portal') {
+    const isAdmin = state.currentUser.role === 'admin';
+    if (state.portalView === 'profile') {
+      activePortalTab = 'profile';
+      contentHtml = Views.profile();
+    } else if (state.portalView === 'admin' && isAdmin) {
+      activePortalTab = 'admin';
+      contentHtml = Views.admin();
+    } else if (isAdmin && (!canSwitchViews() || !state.portalView)) {
+      activePortalTab = 'admin';
+      state.portalView = 'admin';
+      contentHtml = Views.admin();
+    } else {
+      activePortalTab = 'user';
+      state.portalView = 'user';
+      contentHtml = Views.user();
+    }
+  } else {
+    contentHtml = Views[viewKey]();
+  }
+
+  app.innerHTML = contentHtml;
 
   const nav = $('#navbar');
   if (nav) {
@@ -1508,18 +1556,18 @@ function render() {
 
     if (state.currentUser && state.currentUser.role === 'user') {
       navLinksHtml += `
-        <a href="#/user" class="nav-link ${viewKey === 'user' ? 'on' : ''}" style="color:var(--red); font-weight:700;">My Briefs</a>
+        <button type="button" class="nav-link nav-btn ${activePortalTab === 'user' ? 'on' : ''}" style="color:var(--red); font-weight:700;" onclick="navigatePortal('user')">My Briefs</button>
       `;
     }
 
     if (state.currentUser && state.currentUser.role === 'admin') {
       if (canSwitchViews()) {
         navLinksHtml += `
-          <a href="#/user" class="nav-link ${viewKey === 'user' ? 'on' : ''}">Client View</a>
+          <button type="button" class="nav-link nav-btn ${activePortalTab === 'user' ? 'on' : ''}" onclick="navigatePortal('user')">Client View</button>
         `;
       }
       navLinksHtml += `
-        <a href="#/admin" class="nav-link ${viewKey === 'admin' ? 'on' : ''}" style="color:var(--red); font-weight:700;">Admin Dashboard</a>
+        <button type="button" class="nav-link nav-btn ${activePortalTab === 'admin' ? 'on' : ''}" style="color:var(--red); font-weight:700;" onclick="navigatePortal('admin')">Admin Dashboard</button>
       `;
     }
 
@@ -1530,12 +1578,12 @@ function render() {
   if (userBox) {
     if (state.currentUser) {
       userBox.innerHTML = `
-        <a href="#/profile" class="profile-avatar-btn ${viewKey === 'profile' ? 'on' : ''}" title="${escapeHtml(state.currentUser.name)}" aria-label="Account Settings">
+        <button type="button" class="profile-avatar-btn ${activePortalTab === 'profile' ? 'on' : ''}" onclick="navigatePortal('profile')" title="${escapeHtml(state.currentUser.name)}" aria-label="Account Settings">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
             <circle cx="12" cy="7" r="4"></circle>
           </svg>
-        </a>
+        </button>
         <button class="btn sm w" onclick="logout()">Sign Out</button>
       `;
     } else {
@@ -1566,6 +1614,27 @@ function toggleAuthTab(tab) {
   render();
 }
 
+function isCustomPlanValue(val) {
+  return val === 'Custom Plan' || val === 'Custom Scope';
+}
+
+function toggleBriefPlanFields(serviceVal) {
+  const isCustom = isCustomPlanValue(serviceVal);
+  const stdWrap = $('#bf-standard-fields');
+  const custWrap = $('#bf-custom-fields');
+  const budInput = $('#bf-budget');
+  const delivInput = $('#bf-deliv');
+  const custBudget = $('#bf-custom-budget');
+  const custDesc = $('#bf-custom-desc');
+
+  if (stdWrap) stdWrap.hidden = isCustom;
+  if (custWrap) custWrap.hidden = !isCustom;
+  if (budInput) budInput.required = !isCustom;
+  if (delivInput) delivInput.required = !isCustom;
+  if (custBudget) custBudget.required = isCustom;
+  if (custDesc) custDesc.required = isCustom;
+}
+
 function selectServiceFromButton(btn) {
   const title = btn?.dataset?.serviceTitle || '';
   const budget = btn?.dataset?.serviceBudget || '';
@@ -1574,10 +1643,16 @@ function selectServiceFromButton(btn) {
 
 function selectServiceForBrief(title, budget) {
   state.preselectedService = title;
+  if (state.currentUser) {
+    state.portalView = (state.currentUser.role === 'admin' && !canSwitchViews()) ? 'admin' : 'user';
+  }
   setTimeout(() => {
     const srvSelect = $('#bf-service');
     const budInput = $('#bf-budget');
-    if (srvSelect) srvSelect.value = title;
+    if (srvSelect) {
+      srvSelect.value = title;
+      toggleBriefPlanFields(srvSelect.value);
+    }
     if (budInput && budget) budInput.value = budget;
   }, 80);
 }
@@ -1587,6 +1662,7 @@ function handleServiceSelectChange(sel) {
   const budget = selectedOpt?.getAttribute('data-budget');
   const budInput = $('#bf-budget');
   if (budInput && budget !== null) budInput.value = budget;
+  toggleBriefPlanFields(sel.value);
 }
 
 async function handleContactSubmit(e) {
@@ -1669,7 +1745,8 @@ async function handleLogin(e) {
     await syncUserProfile(data.user);
     await loadProtectedData();
     showToast(`Welcome, ${state.currentUser.name}!`);
-    location.hash = state.currentUser.role === 'admin' ? '#/admin' : '#/user';
+    state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
+    location.hash = '#/portal';
     render();
   } catch (err) {
     state.authNotice = err?.message || 'Unable to reach Supabase Auth. Please check your connection.';
@@ -1735,7 +1812,8 @@ async function handleRegister(e) {
       await syncUserProfile(data.session.user);
       await loadProtectedData();
       showToast('Client account created!');
-      location.hash = '#/user';
+      state.portalView = 'user';
+      location.hash = '#/portal';
       render();
     } else {
       state.authTab = 'login';
@@ -1851,10 +1929,14 @@ async function logout() {
     await state.supabase.auth.signOut();
   }
   state.currentUser = null;
+  state.portalView = '';
+  state.adminTab = 'briefs';
+  state.preselectedService = '';
   state.userBriefs = [];
   state.allBriefs = [];
   state.inquiries = [];
   state.clients = [];
+  if (modalEl?.open) modalEl.close();
   showToast('Signed out successfully.');
   location.hash = '#/home';
   render();
@@ -1863,6 +1945,20 @@ async function logout() {
 async function handleCreateBrief(e) {
   e.preventDefault();
   if (!state.supabase || !state.currentUser) return;
+
+  const serviceVal = $('#bf-service').value.trim();
+  const isCustom = isCustomPlanValue(serviceVal);
+  const budgetVal = isCustom
+    ? ($('#bf-custom-budget')?.value.trim() || '')
+    : ($('#bf-budget')?.value.trim() || '');
+  const delivVal = isCustom
+    ? ($('#bf-custom-desc')?.value.trim() || '')
+    : ($('#bf-deliv')?.value.trim() || '');
+
+  if (!budgetVal || !delivVal) {
+    showToast(isCustom ? 'Please enter both expected budget and description for your custom plan.' : 'Please complete all brief fields.');
+    return;
+  }
 
   const formattedDate = new Date().toLocaleDateString('en-GB', {
     day: 'numeric',
@@ -1876,9 +1972,9 @@ async function handleCreateBrief(e) {
     user_email: state.currentUser.email,
     company: state.currentUser.company || 'Client Brand',
     title: $('#bf-title').value.trim(),
-    service: $('#bf-service').value.trim(),
-    budget: $('#bf-budget').value.trim(),
-    deliverables: $('#bf-deliv').value.trim(),
+    service: serviceVal,
+    budget: budgetVal,
+    deliverables: delivVal,
     date_formatted: formattedDate
   };
 
@@ -1888,6 +1984,7 @@ async function handleCreateBrief(e) {
     return;
   }
 
+  state.preselectedService = '';
   state.userBriefs.unshift(data);
   if (state.currentUser.role === 'admin') state.allBriefs.unshift(data);
   showToast('Project brief submitted!');
@@ -1959,6 +2056,10 @@ async function handleDeleteBrief(id) {
   render();
 }
 
+function requireAdminSession() {
+  return Boolean(state.supabase && state.currentUser && state.currentUser.role === 'admin');
+}
+
 function syncUpdatedBrief(data) {
   if (!data) return;
   const adminIdx = state.allBriefs.findIndex(b => b.id === data.id);
@@ -1968,7 +2069,7 @@ function syncUpdatedBrief(data) {
 }
 
 async function handleAdminStatus(id, newStatus) {
-  if (!state.supabase) return;
+  if (!requireAdminSession()) return;
   const noteInput = $(`#note-${id}`);
   const admin_note = noteInput ? noteInput.value.trim() : '';
 
@@ -1990,7 +2091,7 @@ async function handleAdminStatus(id, newStatus) {
 }
 
 async function handleAdminSaveNote(id) {
-  if (!state.supabase) return;
+  if (!requireAdminSession()) return;
   const noteInput = $(`#note-${id}`);
   const admin_note = noteInput ? noteInput.value.trim() : '';
 
@@ -2012,8 +2113,8 @@ async function handleAdminSaveNote(id) {
 }
 
 async function handleAdminDeleteBrief(id) {
+  if (!requireAdminSession()) return;
   if (!confirm('Admin: Delete this brief permanently?')) return;
-  if (!state.supabase) return;
 
   const { error } = await state.supabase.from('briefs').delete().eq('id', id);
   if (error) {
@@ -2069,7 +2170,7 @@ async function handleUpdateUserAccess(userId, nextRole, nextSwitch) {
 }
 
 async function handleInquiryStatus(id, status) {
-  if (!state.supabase) return;
+  if (!requireAdminSession()) return;
   const { data, error } = await state.supabase
     .from('contact_messages')
     .update({ status })
@@ -2089,8 +2190,8 @@ async function handleInquiryStatus(id, status) {
 }
 
 async function handleDeleteInquiry(id) {
+  if (!requireAdminSession()) return;
   if (!confirm('Delete this inquiry?')) return;
-  if (!state.supabase) return;
 
   const { error } = await state.supabase.from('contact_messages').delete().eq('id', id);
   if (error) {
@@ -2105,7 +2206,7 @@ async function handleDeleteInquiry(id) {
 
 async function handleCreateService(e) {
   e.preventDefault();
-  if (!state.supabase) return;
+  if (!requireAdminSession()) return;
 
   const rawFeatures = $('#srv-features').value.trim();
   const features = rawFeatures
@@ -2134,6 +2235,7 @@ async function handleCreateService(e) {
 }
 
 function openEditServiceModal(serviceId) {
+  if (!requireAdminSession()) return;
   const srv = state.services.find(s => s.id === serviceId);
   if (!srv) return;
 
@@ -2164,7 +2266,7 @@ function openEditServiceModal(serviceId) {
 
 async function handleSaveEditService(e, id) {
   e.preventDefault();
-  if (!state.supabase) return;
+  if (!requireAdminSession()) return;
 
   const rawFeatures = $('#edit-srv-features').value.trim();
   const features = rawFeatures
@@ -2200,8 +2302,8 @@ async function handleSaveEditService(e, id) {
 }
 
 async function handleDeleteService(id) {
+  if (!requireAdminSession()) return;
   if (!confirm('Delete this service package?')) return;
-  if (!state.supabase) return;
 
   const { error } = await state.supabase.from('services').delete().eq('id', id);
   if (error) {
@@ -2216,7 +2318,7 @@ async function handleDeleteService(id) {
 
 async function handleCreateWork(e) {
   e.preventDefault();
-  if (!state.supabase) return;
+  if (!requireAdminSession()) return;
 
   const payload = {
     title: $('#wrk-title').value.trim(),
@@ -2240,6 +2342,7 @@ async function handleCreateWork(e) {
 }
 
 function openEditWorkModal(workId) {
+  if (!requireAdminSession()) return;
   const work = state.works.find(w => w.id === workId);
   if (!work) return;
 
@@ -2269,7 +2372,7 @@ function openEditWorkModal(workId) {
 
 async function handleSaveEditWork(e, id) {
   e.preventDefault();
-  if (!state.supabase) return;
+  if (!requireAdminSession()) return;
 
   const updates = {
     title: $('#edit-wrk-title').value.trim(),
@@ -2300,8 +2403,8 @@ async function handleSaveEditWork(e, id) {
 }
 
 async function handleDeleteWork(id) {
+  if (!requireAdminSession()) return;
   if (!confirm('Delete this case study?')) return;
-  if (!state.supabase) return;
 
   const { error } = await state.supabase.from('works').delete().eq('id', id);
   if (error) {
