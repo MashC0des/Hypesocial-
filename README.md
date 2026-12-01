@@ -22,12 +22,15 @@ Production web platform for **The Hype Social** (Surat, Gujarat, India) built wi
 3. Go to **Project Settings -> API** and copy:
    - **Project URL** (`SUPABASE_URL`)
    - **anon / public key** (`SUPABASE_ANON_KEY`)
-4. To create your Agency Admin account:
-   - Sign up on the website's **Sign In -> Create Client Account** tab using your admin email.
-   - In Supabase **SQL Editor**, run:
+4. To set up your Agency Admin account and view switching:
+   - Sign up or sign in on the website using your admin email (e.g., `mashcodes0@gmail.com`).
+   - Run `supabase/schema.sql` in Supabase **SQL Editor** (which backfills profiles and grants `role = 'admin'` and `can_switch_views = TRUE` to `mashcodes0@gmail.com`), or run:
      ```sql
-     UPDATE public.profiles SET role = 'admin' WHERE email = 'your-admin-email@domain.com';
+     UPDATE public.profiles
+     SET role = 'admin', can_switch_views = TRUE
+     WHERE LOWER(email) = 'mashcodes0@gmail.com';
      ```
+   - Once logged in as an admin, open **Admin Dashboard -> Users & Access** to promote additional admin emails (`Admin-Only` or `Admin + Client Switch`) or toggle `can_switch_views`.
 
 ---
 

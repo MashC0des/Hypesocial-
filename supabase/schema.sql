@@ -103,8 +103,10 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+  is_primary_admin BOOLEAN := LOWER(NEW.email) = 'mashcodes0@gmail.com';
 BEGIN
-  INSERT INTO public.profiles (id, name, company, business_description, email, role)
+  INSERT INTO public.profiles (id, name, company, business_description, email, role, can_switch_views)
   VALUES (
     NEW.id,
     COALESCE(
@@ -115,13 +117,16 @@ BEGIN
     COALESCE(TRIM(NEW.raw_user_meta_data ->> 'company'), ''),
     COALESCE(TRIM(NEW.raw_user_meta_data ->> 'business_description'), ''),
     LOWER(NEW.email),
-    'user'
+    CASE WHEN is_primary_admin THEN 'admin' ELSE 'user' END,
+    is_primary_admin
   )
   ON CONFLICT (id) DO UPDATE SET
     email = EXCLUDED.email,
     name = COALESCE(NULLIF(EXCLUDED.name, ''), public.profiles.name),
     company = COALESCE(NULLIF(EXCLUDED.company, ''), public.profiles.company),
-    business_description = COALESCE(NULLIF(EXCLUDED.business_description, ''), public.profiles.business_description);
+    business_description = COALESCE(NULLIF(EXCLUDED.business_description, ''), public.profiles.business_description),
+    role = CASE WHEN is_primary_admin THEN 'admin' ELSE public.profiles.role END,
+    can_switch_views = CASE WHEN is_primary_admin THEN TRUE ELSE public.profiles.can_switch_views END;
   RETURN NEW;
 END;
 $$;
@@ -245,12 +250,17 @@ CREATE POLICY "Users can view own profile or admin all"
   USING (auth.uid() = id OR public.is_admin());
 
 DROP POLICY IF EXISTS "Users can update own profile name/company" ON public.profiles;
-CREATE POLICY "Users can update own profile name/company"
+DROP POLICY IF EXISTS "Users can update own profile or admin all" ON public.profiles;
+CREATE POLICY "Users can update own profile or admin all"
   ON public.profiles FOR UPDATE
-  USING (auth.uid() = id)
+  USING (auth.uid() = id OR public.is_admin())
   WITH CHECK (
-    auth.uid() = id
-    AND role = (SELECT role FROM public.profiles WHERE id = auth.uid())
+    public.is_admin()
+    OR (
+      auth.uid() = id
+      AND role = (SELECT role FROM public.profiles WHERE id = auth.uid())
+      AND can_switch_views = (SELECT can_switch_views FROM public.profiles WHERE id = auth.uid())
+    )
   );
 
 -- SERVICES POLICIES
@@ -332,9 +342,27 @@ CREATE POLICY "Admins can delete contact inquiries"
   USING (public.is_admin());
 
 -- ==============================================================================
--- AFTER SIGNING UP ON THE WEBSITE, PROMOTE YOUR ADMIN ACCOUNT:
--- UPDATE public.profiles SET role = 'admin' WHERE email = 'your-email@domain.com';
+-- BACKFILL MISSING PROFILES & PROMOTE PRIMARY ADMIN (mashcodes0@gmail.com)
 -- ==============================================================================
+INSERT INTO public.profiles (id, name, company, business_description, email, role, can_switch_views)
+SELECT
+  u.id,
+  COALESCE(
+    NULLIF(TRIM(u.raw_user_meta_data ->> 'name'), ''),
+    NULLIF(TRIM(u.raw_user_meta_data ->> 'full_name'), ''),
+    SPLIT_PART(u.email, '@', 1)
+  ),
+  COALESCE(TRIM(u.raw_user_meta_data ->> 'company'), ''),
+  COALESCE(TRIM(u.raw_user_meta_data ->> 'business_description'), ''),
+  LOWER(u.email),
+  CASE WHEN LOWER(u.email) = 'mashcodes0@gmail.com' THEN 'admin' ELSE 'user' END,
+  CASE WHEN LOWER(u.email) = 'mashcodes0@gmail.com' THEN TRUE ELSE FALSE END
+FROM auth.users u
+WHERE NOT EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = u.id);
+
+UPDATE public.profiles
+SET role = 'admin', can_switch_views = TRUE
+WHERE LOWER(email) = 'mashcodes0@gmail.com';
 
 -- ==============================================================================
 -- SEED REAL AGENCY SERVICES (Idempotent: only inserts when services is empty)

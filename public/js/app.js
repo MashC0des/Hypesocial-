@@ -275,7 +275,7 @@ async function syncUserProfile(sessionUser) {
     return;
   }
 
-  const { data: profile, error } = await state.supabase
+  let { data: profile, error } = await state.supabase
     .from('profiles')
     .select('id, name, company, business_description, email, role, can_switch_views')
     .eq('id', sessionUser.id)
@@ -283,6 +283,14 @@ async function syncUserProfile(sessionUser) {
 
   if (error) {
     console.warn('Profile fetch error:', error.message);
+    const fallback = await state.supabase
+      .from('profiles')
+      .select('id, name, company, email, role')
+      .eq('id', sessionUser.id)
+      .maybeSingle();
+    if (!fallback.error) {
+      profile = fallback.data;
+    }
   }
 
   const meta = sessionUser.user_metadata || {};
@@ -337,14 +345,24 @@ async function loadProtectedData() {
     const [briefsRes, inqRes, clientsRes] = await Promise.all([
       state.supabase.from('briefs').select('*').order('id', { ascending: false }),
       state.supabase.from('contact_messages').select('*').order('id', { ascending: false }),
-      state.supabase.from('profiles').select('id, name, company, business_description, email, role, created_at').order('created_at', { ascending: false })
+      state.supabase.from('profiles').select('id, name, company, business_description, email, role, can_switch_views, created_at').order('created_at', { ascending: false })
     ]);
     if (!briefsRes.error && briefsRes.data) {
       state.allBriefs = briefsRes.data;
       state.userBriefs = briefsRes.data.filter(b => b.user_id === state.currentUser.id);
     }
     if (!inqRes.error && inqRes.data) state.inquiries = inqRes.data;
-    if (!clientsRes.error && clientsRes.data) state.clients = clientsRes.data;
+    if (!clientsRes.error && clientsRes.data) {
+      state.clients = clientsRes.data;
+    } else if (clientsRes.error) {
+      const fallbackClients = await state.supabase
+        .from('profiles')
+        .select('id, name, company, business_description, email, role, created_at')
+        .order('created_at', { ascending: false });
+      if (!fallbackClients.error && fallbackClients.data) {
+        state.clients = fallbackClients.data;
+      }
+    }
   } else {
     const briefsRes = await state.supabase
       .from('briefs')
@@ -717,7 +735,7 @@ const Views = {
             ${state.services.map(s => {
               const features = Array.isArray(s.features) ? s.features : [];
               const targetHref = state.currentUser
-                ? (state.currentUser.role === 'admin' ? '#/admin' : '#/user')
+                ? ((state.currentUser.role === 'admin' && !canSwitchViews()) ? '#/admin' : '#/user')
                 : '#/login';
               return `
                 <div class="card service-card">
@@ -910,6 +928,82 @@ const Views = {
     `;
   },
 
+  profile: () => {
+    if (!state.currentUser) {
+      return Views.login('Please sign in to view your profile.');
+    }
+
+    const isAdmin = state.currentUser.role === 'admin';
+    const roleLabel = isAdmin
+      ? (canSwitchViews() ? 'Agency Administrator (Client View Switch Enabled)' : 'Agency Administrator (Admin-Only)')
+      : 'Client Account';
+    return `
+      <section>
+        <div class="wrap">
+          <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:28px; flex-wrap:wrap; gap:14px;">
+            <div>
+              <h1>Your Profile</h1>
+              <p style="margin:0;">Manage your account and brand details for The Hype Social.</p>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              ${isAdmin ? '<a class="btn sm c" href="#/admin">Admin Dashboard &rarr;</a>' : ''}
+              ${(!isAdmin || canSwitchViews()) ? '<a class="btn sm w" href="#/user">My Briefs &rarr;</a>' : ''}
+              <button class="btn sm w" onclick="logout()">Sign Out</button>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="glass-panel accent-left">
+              <h2>Account Overview</h2>
+              <div class="contact-info-list">
+                <div class="contact-info-card">
+                  <small>Account Role</small>
+                  <div><b>${roleLabel}</b></div>
+                </div>
+                <div class="contact-info-card">
+                  <small>Full Name</small>
+                  <div>${escapeHtml(state.currentUser.name)}</div>
+                </div>
+                <div class="contact-info-card">
+                  <small>Email Address</small>
+                  <div>${escapeHtml(state.currentUser.email)}</div>
+                </div>
+                <div class="contact-info-card">
+                  <small>Business / Brand</small>
+                  <div>${escapeHtml(state.currentUser.company || 'Not set yet')}</div>
+                </div>
+                <div class="contact-info-card">
+                  <small>Business Description</small>
+                  <div>${escapeHtml(state.currentUser.businessDescription || 'No business description added yet.')}</div>
+                </div>
+                ${(!isAdmin || canSwitchViews()) ? `
+                  <div class="contact-info-card">
+                    <small>Submitted Briefs</small>
+                    <div>${state.userBriefs.length} project brief(s)</div>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+
+            <div class="glass-panel">
+              <h3>Update Business Profile</h3>
+              <p style="font-size:13px; opacity:0.8;">Keep your name, brand name, and business description updated.</p>
+              <form onsubmit="handleSaveProfile(event, 'page')">
+                <label>Full Name</label>
+                <input id="page-prof-name" required maxlength="120" value="${escapeHtml(state.currentUser.name)}">
+                <label>Business / Brand Name</label>
+                <input id="page-prof-company" required maxlength="150" value="${escapeHtml(state.currentUser.company || '')}" placeholder="Your business or brand name">
+                <label>Business Description</label>
+                <textarea id="page-prof-desc" rows="4" maxlength="600" placeholder="Briefly describe your business, products, or target audience">${escapeHtml(state.currentUser.businessDescription || '')}</textarea>
+                <button id="page-prof-btn" class="btn c" style="width:100%; margin-top:20px;" type="submit">Save Profile Changes</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+    `;
+  },
+
   user: () => {
     if (!state.currentUser) {
       return Views.login('Please sign in with your Client account to access your dashboard.');
@@ -1087,12 +1181,19 @@ const Views = {
     if (state.currentUser.role !== 'admin') {
       return `
         <section>
-          <div class="wrap" style="max-width:560px;">
+          <div class="wrap" style="max-width:600px;">
             <div class="glass-panel accent-top" style="text-align:center;">
               <h2>Access Restricted</h2>
-              <p style="opacity:0.85;">This area is restricted to authorized agency administrators.</p>
+              <p style="opacity:0.88;">
+                This area is restricted to authorized agency administrators.<br>
+                Signed in as <b>${escapeHtml(state.currentUser.email)}</b> (Role: <b>${escapeHtml(state.currentUser.role)}</b>).
+              </p>
+              <p style="font-size:13px; opacity:0.75;">
+                If this email should have admin access, promote it in Supabase SQL Editor or ask an existing admin to enable it under <b>Users &amp; Access</b>.
+              </p>
               <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap; margin-top:18px;">
-                <a class="btn c" href="#/user">Go To Client Dashboard &rarr;</a>
+                <a class="btn c" href="#/user">My Briefs &rarr;</a>
+                <a class="btn w" href="#/profile">Profile &rarr;</a>
                 <button class="btn w" onclick="logout()">Sign Out</button>
               </div>
             </div>
@@ -1107,10 +1208,11 @@ const Views = {
           <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:28px; flex-wrap:wrap; gap:14px;">
             <div>
               <h1>Agency Admin Panel</h1>
-              <p style="margin:0;">Logged in as <b>${escapeHtml(state.currentUser.name)}</b> &middot; Live Workspace</p>
+              <p style="margin:0;">Logged in as <b>${escapeHtml(state.currentUser.name)}</b> (${escapeHtml(state.currentUser.email)}) &middot; Live Workspace</p>
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
               ${canSwitchViews() ? '<a class="btn sm w" href="#/user">Client View</a>' : ''}
+              <a class="btn sm w" href="#/profile">Profile</a>
               <button class="btn sm w" onclick="logout()">Sign Out</button>
             </div>
           </div>
@@ -1136,8 +1238,8 @@ const Views = {
               <div class="val">${state.inquiries.length}</div>
             </div>
             <div class="metric-card">
-              <small>REGISTERED CLIENTS</small>
-              <div class="val green">${state.clients.filter(c => c.role !== 'admin').length}</div>
+              <small>REGISTERED USERS</small>
+              <div class="val green">${state.clients.length}</div>
             </div>
             <div class="metric-card">
               <small>ACTIVE SERVICES</small>
@@ -1148,7 +1250,7 @@ const Views = {
           <div class="db-tabs">
             <button class="db-tab-btn ${state.adminTab === 'briefs' ? 'active' : ''}" onclick="switchAdminTab('briefs')">Client Briefs (${state.allBriefs.length})</button>
             <button class="db-tab-btn ${state.adminTab === 'inquiries' ? 'active' : ''}" onclick="switchAdminTab('inquiries')">Contact Inquiries (${state.inquiries.length})</button>
-            <button class="db-tab-btn ${state.adminTab === 'clients' ? 'active' : ''}" onclick="switchAdminTab('clients')">Clients (${state.clients.filter(c => c.role !== 'admin').length})</button>
+            <button class="db-tab-btn ${state.adminTab === 'clients' ? 'active' : ''}" onclick="switchAdminTab('clients')">Users &amp; Access (${state.clients.length})</button>
             <button class="db-tab-btn ${state.adminTab === 'services' ? 'active' : ''}" onclick="switchAdminTab('services')">Services (${state.services.length})</button>
             <button class="db-tab-btn ${state.adminTab === 'works' ? 'active' : ''}" onclick="switchAdminTab('works')">Case Studies (${state.works.length})</button>
           </div>
@@ -1164,24 +1266,59 @@ const Views = {
   },
 
   adminClients: () => {
+    const adminAccounts = state.clients.filter(c => c.role === 'admin');
     const clientAccounts = state.clients.filter(c => c.role !== 'admin');
-    return `
-      <div>
-        <h2>Registered Clients</h2>
-        ${clientAccounts.length ? clientAccounts.map(c => `
-          <div class="brief-card">
-            <div class="brief-top">
-              <div>
-                <h3 style="margin:0 0 4px;">${escapeHtml(c.company || c.name)}</h3>
-                <small>Contact: <b>${escapeHtml(c.name)}</b> &middot; ${escapeHtml(c.email)}</small>
-              </div>
+
+    const renderAccountCard = (c) => {
+      const isSelf = c.id === state.currentUser?.id;
+      const isAccountAdmin = c.role === 'admin';
+      const hasSwitch = Boolean(c.can_switch_views);
+      return `
+        <div class="brief-card">
+          <div class="brief-top">
+            <div>
+              <h3 style="margin:0 0 4px;">${escapeHtml(c.company || c.name)}</h3>
+              <small>Contact: <b>${escapeHtml(c.name)}</b> &middot; ${escapeHtml(c.email)} ${isSelf ? '&middot; <b>(You)</b>' : ''}</small>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <span class="status-pill ${isAccountAdmin ? 'Approved' : 'Submitted'}">${isAccountAdmin ? 'Admin' : 'Client'}</span>
+              ${isAccountAdmin ? `<span class="tag">${hasSwitch ? 'Client Switch ON' : 'Admin-Only'}</span>` : ''}
               <span class="tag">${escapeHtml(new Date(c.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))}</span>
             </div>
-            <p style="font-size:14px; margin:8px 0 0;">
-              <b>Business Description:</b> ${c.business_description ? escapeHtml(c.business_description) : '<span style="opacity:0.6;">No description provided yet.</span>'}
-            </p>
           </div>
-        `).join('') : '<div class="glass-panel"><p style="margin:0;">No client accounts registered yet.</p></div>'}
+          <p style="font-size:14px; margin:8px 0 0;">
+            <b>Business Description:</b> ${c.business_description ? escapeHtml(c.business_description) : '<span style="opacity:0.6;">No description provided yet.</span>'}
+          </p>
+          <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;">
+            ${isAccountAdmin ? `
+              <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="${hasSwitch ? '0' : '1'}" onclick="handleUpdateUserAccessFromBtn(this)">
+                ${hasSwitch ? 'Disable Client Switch' : 'Enable Client Switch'}
+              </button>
+              ${!isSelf ? `
+                <button class="btn sm danger" data-user-id="${escapeHtml(c.id)}" data-role="user" data-switch="0" onclick="handleUpdateUserAccessFromBtn(this)">
+                  Revoke Admin
+                </button>
+              ` : ''}
+            ` : `
+              <button class="btn sm c" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="0" onclick="handleUpdateUserAccessFromBtn(this)">
+                Make Admin (Admin-Only)
+              </button>
+              <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="1" onclick="handleUpdateUserAccessFromBtn(this)">
+                Make Admin + Client Switch
+              </button>
+            `}
+          </div>
+        </div>
+      `;
+    };
+
+    return `
+      <div>
+        <h2>Admin Accounts (${adminAccounts.length})</h2>
+        ${adminAccounts.length ? adminAccounts.map(renderAccountCard).join('') : '<div class="glass-panel"><p style="margin:0;">No admin accounts found.</p></div>'}
+
+        <h2 style="margin-top:30px;">Registered Clients (${clientAccounts.length})</h2>
+        ${clientAccounts.length ? clientAccounts.map(renderAccountCard).join('') : '<div class="glass-panel"><p style="margin:0;">No client accounts registered yet.</p></div>'}
       </div>
     `;
   },
@@ -1213,7 +1350,9 @@ const Views = {
             <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
               <button class="btn sm c" onclick="handleAdminStatus(${Number(b.id)}, 'Approved')">Approve Brief</button>
               <button class="btn sm w" onclick="handleAdminStatus(${Number(b.id)}, 'In Progress')">Set In Progress</button>
+              <button class="btn sm w" onclick="handleAdminStatus(${Number(b.id)}, 'Submitted')">Set Submitted</button>
               <button class="btn sm w" onclick="handleAdminStatus(${Number(b.id)}, 'Rejected')">Reject Brief</button>
+              <button class="btn sm w" onclick="handleAdminSaveNote(${Number(b.id)})">Save Note Only</button>
               <button class="btn sm danger" onclick="handleAdminDeleteBrief(${Number(b.id)})">Delete Brief</button>
             </div>
           </div>
@@ -1344,11 +1483,13 @@ const Views = {
 // ==============================================================================
 function render() {
   const { route, params } = getHashInfo();
-  const validRoutes = ['home', 'services', 'about', 'contact', 'login', 'user', 'admin'];
+  const validRoutes = ['home', 'services', 'about', 'contact', 'login', 'profile', 'user', 'admin'];
   let viewKey = validRoutes.includes(route) ? route : 'home';
 
-  if (viewKey === 'user' && !state.currentUser) {
+  if ((viewKey === 'user' || viewKey === 'profile') && !state.currentUser) {
     viewKey = 'login';
+  } else if (viewKey === 'login' && state.currentUser) {
+    viewKey = state.currentUser.role === 'admin' ? 'admin' : 'user';
   }
 
   if (!location.hash) {
@@ -1370,6 +1511,7 @@ function render() {
     if (state.currentUser && state.currentUser.role === 'user') {
       navLinksHtml += `
         <a href="#/user" class="nav-link ${viewKey === 'user' ? 'on' : ''}" style="color:var(--red); font-weight:700;">My Briefs</a>
+        <a href="#/profile" class="nav-link ${viewKey === 'profile' ? 'on' : ''}">Profile</a>
       `;
     }
 
@@ -1380,6 +1522,7 @@ function render() {
         `;
       }
       navLinksHtml += `
+        <a href="#/profile" class="nav-link ${viewKey === 'profile' ? 'on' : ''}">Profile</a>
         <a href="#/admin" class="nav-link ${viewKey === 'admin' ? 'on' : ''}" style="color:var(--red); font-weight:700;">Admin Dashboard</a>
       `;
     }
@@ -1391,7 +1534,7 @@ function render() {
   if (userBox) {
     if (state.currentUser) {
       userBox.innerHTML = `
-        <span style="font-weight:700; font-size:13px;">${escapeHtml(state.currentUser.name)}</span>
+        <a href="#/profile" style="font-weight:700; font-size:13px; color:var(--text); text-decoration:none;" title="Open Profile">${escapeHtml(state.currentUser.name)}</a>
         <button class="btn sm w" onclick="logout()">Sign Out</button>
       `;
     } else {
@@ -1675,13 +1818,14 @@ function openEditProfileModal() {
   modalEl.showModal();
 }
 
-async function handleSaveProfile(e) {
+async function handleSaveProfile(e, source = 'modal') {
   e.preventDefault();
   if (!state.supabase || !state.currentUser) return;
 
-  const name = $('#prof-name').value.trim();
-  const company = $('#prof-company').value.trim();
-  const business_description = $('#prof-desc').value.trim();
+  const prefix = source === 'page' ? '#page-prof' : '#prof';
+  const name = $(`${prefix}-name`).value.trim();
+  const company = $(`${prefix}-company`).value.trim();
+  const business_description = $(`${prefix}-desc`).value.trim();
 
   const { error } = await state.supabase
     .from('profiles')
@@ -1696,7 +1840,7 @@ async function handleSaveProfile(e) {
   state.currentUser.name = name;
   state.currentUser.company = company;
   state.currentUser.businessDescription = business_description;
-  modalEl.close();
+  if (source !== 'page') modalEl.close();
   showToast('Business profile updated.');
   render();
 }
@@ -1814,6 +1958,14 @@ async function handleDeleteBrief(id) {
   render();
 }
 
+function syncUpdatedBrief(data) {
+  if (!data) return;
+  const adminIdx = state.allBriefs.findIndex(b => b.id === data.id);
+  if (adminIdx !== -1) state.allBriefs[adminIdx] = data;
+  const userIdx = state.userBriefs.findIndex(b => b.id === data.id);
+  if (userIdx !== -1) state.userBriefs[userIdx] = data;
+}
+
 async function handleAdminStatus(id, newStatus) {
   if (!state.supabase) return;
   const noteInput = $(`#note-${id}`);
@@ -1831,9 +1983,30 @@ async function handleAdminStatus(id, newStatus) {
     return;
   }
 
-  const idx = state.allBriefs.findIndex(b => b.id === id);
-  if (idx !== -1) state.allBriefs[idx] = data;
+  syncUpdatedBrief(data);
   showToast(`Brief marked as ${newStatus}.`);
+  render();
+}
+
+async function handleAdminSaveNote(id) {
+  if (!state.supabase) return;
+  const noteInput = $(`#note-${id}`);
+  const admin_note = noteInput ? noteInput.value.trim() : '';
+
+  const { data, error } = await state.supabase
+    .from('briefs')
+    .update({ admin_note })
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) {
+    showToast(`Note update failed: ${error.message}`);
+    return;
+  }
+
+  syncUpdatedBrief(data);
+  showToast('Director feedback note saved.');
   render();
 }
 
@@ -1848,7 +2021,49 @@ async function handleAdminDeleteBrief(id) {
   }
 
   state.allBriefs = state.allBriefs.filter(b => b.id !== id);
+  state.userBriefs = state.userBriefs.filter(b => b.id !== id);
   showToast('Brief deleted.');
+  render();
+}
+
+function handleUpdateUserAccessFromBtn(btn) {
+  const userId = btn?.dataset?.userId || '';
+  const nextRole = btn?.dataset?.role === 'admin' ? 'admin' : 'user';
+  const nextSwitch = btn?.dataset?.switch === '1' && nextRole === 'admin';
+  handleUpdateUserAccess(userId, nextRole, nextSwitch);
+}
+
+async function handleUpdateUserAccess(userId, nextRole, nextSwitch) {
+  if (!state.supabase || !state.currentUser || state.currentUser.role !== 'admin' || !userId) return;
+  if (userId === state.currentUser.id && nextRole !== 'admin') {
+    showToast('You cannot remove your own admin role while signed in.');
+    return;
+  }
+
+  const { data, error } = await state.supabase
+    .from('profiles')
+    .update({ role: nextRole, can_switch_views: Boolean(nextSwitch) })
+    .eq('id', userId)
+    .select('id, name, company, business_description, email, role, can_switch_views, created_at')
+    .maybeSingle();
+
+  if (error) {
+    showToast(`Access update failed: ${error.message}`);
+    return;
+  }
+
+  if (!data) {
+    showToast('Run the latest supabase/schema.sql in Supabase SQL Editor to enable admin role management.');
+    return;
+  }
+
+  const idx = state.clients.findIndex(c => c.id === userId);
+  if (idx !== -1) state.clients[idx] = data;
+  if (userId === state.currentUser.id) {
+    state.currentUser.role = data.role;
+    state.currentUser.canSwitchViews = data.role === 'admin' && Boolean(data.can_switch_views);
+  }
+  showToast(`Updated ${data.email}: ${data.role}${data.role === 'admin' ? (data.can_switch_views ? ' (Client Switch ON)' : ' (Admin-Only)') : ''}.`);
   render();
 }
 
