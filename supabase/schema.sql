@@ -144,17 +144,21 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  IF NOT public.is_admin() THEN
-    IF TG_OP = 'INSERT' THEN
-      NEW.user_id := auth.uid();
-      NEW.status := 'Submitted';
-      NEW.admin_note := 'Brief received. Under review by The Hype Social team.';
-    ELSE
-      NEW.status := OLD.status;
-      NEW.admin_note := OLD.admin_note;
-      NEW.user_id := OLD.user_id;
-      NEW.user_email := OLD.user_email;
-    END IF;
+  IF public.is_admin()
+     OR auth.role() = 'service_role'
+     OR (auth.uid() IS NULL AND session_user <> 'authenticator') THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'INSERT' THEN
+    NEW.user_id := auth.uid();
+    NEW.status := 'Submitted';
+    NEW.admin_note := 'Brief received. Under review by The Hype Social team.';
+  ELSE
+    NEW.status := OLD.status;
+    NEW.admin_note := OLD.admin_note;
+    NEW.user_id := OLD.user_id;
+    NEW.user_email := OLD.user_email;
   END IF;
   RETURN NEW;
 END;
@@ -174,12 +178,16 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  IF NOT public.is_admin() THEN
-    NEW.id := OLD.id;
-    NEW.email := OLD.email;
-    NEW.role := OLD.role;
-    NEW.can_switch_views := OLD.can_switch_views;
+  IF public.is_admin()
+     OR auth.role() = 'service_role'
+     OR (auth.uid() IS NULL AND session_user <> 'authenticator') THEN
+    RETURN NEW;
   END IF;
+
+  NEW.id := OLD.id;
+  NEW.email := OLD.email;
+  NEW.role := OLD.role;
+  NEW.can_switch_views := OLD.can_switch_views;
   RETURN NEW;
 END;
 $$;
@@ -354,15 +362,17 @@ SELECT
   ),
   COALESCE(TRIM(u.raw_user_meta_data ->> 'company'), ''),
   COALESCE(TRIM(u.raw_user_meta_data ->> 'business_description'), ''),
-  LOWER(u.email),
-  CASE WHEN LOWER(u.email) = 'mashcodes0@gmail.com' THEN 'admin' ELSE 'user' END,
-  CASE WHEN LOWER(u.email) = 'mashcodes0@gmail.com' THEN TRUE ELSE FALSE END
+  LOWER(TRIM(u.email)),
+  CASE WHEN LOWER(TRIM(u.email)) = 'mashcodes0@gmail.com' THEN 'admin' ELSE 'user' END,
+  CASE WHEN LOWER(TRIM(u.email)) = 'mashcodes0@gmail.com' THEN TRUE ELSE FALSE END
 FROM auth.users u
-WHERE NOT EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = u.id);
+WHERE u.email IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = u.id)
+ON CONFLICT (email) DO NOTHING;
 
 UPDATE public.profiles
 SET role = 'admin', can_switch_views = TRUE
-WHERE LOWER(email) = 'mashcodes0@gmail.com';
+WHERE LOWER(TRIM(email)) = 'mashcodes0@gmail.com';
 
 -- ==============================================================================
 -- SEED REAL AGENCY SERVICES (Idempotent: only inserts when services is empty)
