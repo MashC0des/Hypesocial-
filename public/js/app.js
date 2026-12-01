@@ -205,6 +205,7 @@ const state = {
   siteSettings: { ...DEFAULT_CONTACT_SETTINGS },
   currencyMode: 'both',
   portalView: '',
+  notifOpen: false,
   adminTab: 'briefs',
   authTab: 'login',
   authNotice: '',
@@ -1626,6 +1627,7 @@ function replaceHashSilently(hash) {
 }
 
 function navigatePortal(view) {
+  state.notifOpen = false;
   if (!state.currentUser) {
     location.hash = '#/login';
     return;
@@ -1643,6 +1645,209 @@ function navigatePortal(view) {
   } else {
     render();
   }
+}
+
+const memorySeenNotifs = {};
+
+function getSeenNotifSet() {
+  if (!state.currentUser?.id) return new Set();
+  const key = `hype_seen_notifs_${state.currentUser.id}`;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return new Set(JSON.parse(raw));
+  } catch {
+    // Fallback to memory store
+  }
+  return new Set(memorySeenNotifs[key] || []);
+}
+
+function saveSeenNotifSet(seenSet) {
+  if (!state.currentUser?.id) return;
+  const key = `hype_seen_notifs_${state.currentUser.id}`;
+  const arr = Array.from(seenSet).slice(-100);
+  memorySeenNotifs[key] = arr;
+  try {
+    localStorage.setItem(key, JSON.stringify(arr));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getUserNotifications() {
+  if (!state.currentUser) return [];
+  const seen = getSeenNotifSet();
+  const items = [];
+
+  for (const b of state.userBriefs) {
+    const status = b.status || 'Submitted';
+    const sig = `brief:${b.id}:${status}:${b.admin_note || ''}`;
+    let heading = `Brief Submitted: ${b.title}`;
+    if (status === 'Approved') heading = `Brief Accepted: ${b.title}`;
+    else if (status === 'Rejected') heading = `Brief Rejected: ${b.title}`;
+    else if (status === 'In Progress') heading = `In Progress: ${b.title}`;
+
+    const defaultMsg =
+      status === 'Approved'
+        ? 'Your brief has been approved by our team.'
+        : status === 'Rejected'
+          ? 'Please review the agency feedback note and adjust your brief.'
+          : status === 'In Progress'
+            ? 'Our creative team is actively working on your campaign.'
+            : 'Brief received and queued for agency director review.';
+
+    items.push({
+      sig,
+      status,
+      statusClass: status.replace(/\s+/g, '-'),
+      title: heading,
+      message: b.admin_note || defaultMsg,
+      meta: `${b.service || 'Package'} · Ref #${b.id}${b.date_formatted ? ` · ${b.date_formatted}` : ''}`,
+      portalTarget: (state.currentUser.role === 'admin' && !canSwitchViews()) ? 'admin' : 'user',
+      adminTabTarget: 'briefs',
+      unread: !seen.has(sig)
+    });
+  }
+
+  if (state.currentUser.role === 'admin') {
+    for (const b of state.allBriefs) {
+      if (b.user_id === state.currentUser.id || (b.status || 'Submitted') !== 'Submitted') continue;
+      const sig = `admin_brief:${b.id}:${b.status}`;
+      items.push({
+        sig,
+        status: 'New Brief',
+        statusClass: 'Submitted',
+        title: `New Brief from ${b.user_name || 'Client'}: ${b.title}`,
+        message: `${b.service || 'Package'} · ${b.budget || ''}`,
+        meta: `Ref #${b.id}${b.date_formatted ? ` · ${b.date_formatted}` : ''}`,
+        portalTarget: 'admin',
+        adminTabTarget: 'briefs',
+        unread: !seen.has(sig)
+      });
+    }
+    for (const inq of state.inquiries) {
+      if ((inq.status || 'New') !== 'New') continue;
+      const sig = `admin_inq:${inq.id}:${inq.status || 'New'}`;
+      items.push({
+        sig,
+        status: 'New',
+        statusClass: 'New',
+        title: `Inquiry: ${inq.subject || 'Project Inquiry'}`,
+        message: `From ${inq.name} (${inq.email})`,
+        meta: inq.service_interest || 'General Inquiry',
+        portalTarget: 'admin',
+        adminTabTarget: 'inquiries',
+        unread: !seen.has(sig)
+      });
+    }
+  }
+
+  return items;
+}
+
+function renderUserActions(activePortalTab = '') {
+  const userBox = $('#user-status');
+  if (!userBox) return;
+  if (!state.currentUser) {
+    userBox.innerHTML = '<a class="btn sm c" href="#/login">Sign In</a>';
+    return;
+  }
+
+  const notifs = getUserNotifications();
+  const unreadCount = notifs.filter(n => n.unread).length;
+  const badgeText = unreadCount > 9 ? '9+' : String(unreadCount);
+
+  userBox.innerHTML = `
+    <div class="notif-wrap">
+      <button type="button" id="notif-btn" class="notif-btn ${state.notifOpen ? 'on' : ''}" onclick="toggleNotifDropdown(event)" title="Notifications${unreadCount ? ` (${unreadCount} unread)` : ''}" aria-label="Notifications" aria-expanded="${state.notifOpen ? 'true' : 'false'}">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+          <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+        </svg>
+        ${unreadCount > 0 ? `<span class="notif-badge">${badgeText}</span>` : ''}
+      </button>
+
+      ${state.notifOpen ? `
+        <div class="notif-popover" role="dialog" aria-label="Brief Notifications" onclick="event.stopPropagation()">
+          <div class="notif-head">
+            <div>
+              <b>Notifications</b>
+              <small style="display:block; opacity:0.75; font-size:11px;">${unreadCount ? `${unreadCount} unread update(s)` : 'All caught up'}</small>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn sm w" onclick="refreshNotifications(event)">Refresh</button>
+              ${unreadCount > 0 ? '<button type="button" class="btn sm c" onclick="markAllNotifsRead(event)">Mark read</button>' : ''}
+            </div>
+          </div>
+
+          <div class="notif-list">
+            ${notifs.length ? notifs.map(n => `
+              <button type="button" class="notif-item ${n.unread ? 'unread' : ''}" data-sig="${escapeHtml(n.sig)}" data-portal="${escapeHtml(n.portalTarget)}" data-tab="${escapeHtml(n.adminTabTarget)}" onclick="handleNotifItemClick(this)">
+                <div class="notif-item-top">
+                  <span class="status-pill ${escapeHtml(n.statusClass)}" style="font-size:10px; padding:2px 9px;">${escapeHtml(n.status)}</span>
+                  ${n.unread ? '<span class="notif-unread-dot" aria-label="Unread"></span>' : ''}
+                </div>
+                <div class="notif-item-title">${escapeHtml(n.title)}</div>
+                <div class="notif-item-msg">${escapeHtml(n.message)}</div>
+                <small class="notif-item-meta">${escapeHtml(n.meta)}</small>
+              </button>
+            `).join('') : `
+              <div style="text-align:center; padding:24px 12px; opacity:0.75; font-size:13px;">
+                No brief updates yet.<br>Accepted, rejected, and in-progress brief notifications appear here.
+              </div>
+            `}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+
+    <button type="button" class="profile-avatar-btn ${activePortalTab === 'profile' ? 'on' : ''}" onclick="navigatePortal('profile')" title="${escapeHtml(state.currentUser.name)}" aria-label="Account Settings">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+        <circle cx="12" cy="7" r="4"></circle>
+      </svg>
+    </button>
+    <button class="btn sm w" onclick="logout()">Sign Out</button>
+  `;
+}
+
+function toggleNotifDropdown(e) {
+  e?.stopPropagation?.();
+  state.notifOpen = !state.notifOpen;
+  renderUserActions(location.hash === '#/portal' ? state.portalView : '');
+}
+
+function markAllNotifsRead(e) {
+  e?.stopPropagation?.();
+  const seen = getSeenNotifSet();
+  for (const n of getUserNotifications()) {
+    seen.add(n.sig);
+  }
+  saveSeenNotifSet(seen);
+  renderUserActions(location.hash === '#/portal' ? state.portalView : '');
+}
+
+async function refreshNotifications(e) {
+  e?.stopPropagation?.();
+  await loadProtectedData();
+  renderUserActions(location.hash === '#/portal' ? state.portalView : '');
+  showToast('Notifications refreshed.');
+}
+
+function handleNotifItemClick(btn) {
+  const sig = btn?.dataset?.sig || '';
+  const portalTarget = btn?.dataset?.portal || 'user';
+  const adminTabTarget = btn?.dataset?.tab || 'briefs';
+
+  if (sig) {
+    const seen = getSeenNotifSet();
+    seen.add(sig);
+    saveSeenNotifSet(seen);
+  }
+  if (portalTarget === 'admin') {
+    state.adminTab = adminTabTarget;
+  }
+  state.notifOpen = false;
+  navigatePortal(portalTarget);
 }
 
 function render() {
@@ -1722,22 +1927,7 @@ function render() {
     nav.innerHTML = navLinksHtml;
   }
 
-  const userBox = $('#user-status');
-  if (userBox) {
-    if (state.currentUser) {
-      userBox.innerHTML = `
-        <button type="button" class="profile-avatar-btn ${activePortalTab === 'profile' ? 'on' : ''}" onclick="navigatePortal('profile')" title="${escapeHtml(state.currentUser.name)}" aria-label="Account Settings">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-            <circle cx="12" cy="7" r="4"></circle>
-          </svg>
-        </button>
-        <button class="btn sm w" onclick="logout()">Sign Out</button>
-      `;
-    } else {
-      userBox.innerHTML = '<a class="btn sm c" href="#/login">Sign In</a>';
-    }
-  }
+  renderUserActions(activePortalTab);
 
   updateThemeIcon();
   updateFooterContact();
@@ -2141,6 +2331,7 @@ async function logout() {
   }
   state.currentUser = null;
   state.portalView = '';
+  state.notifOpen = false;
   state.adminTab = 'briefs';
   state.preselectedService = '';
   state.userBriefs = [];
@@ -2690,8 +2881,25 @@ async function handleDeleteWork(id) {
 window.addEventListener('hashchange', () => {
   state.contactSubmitted = false;
   state.authNotice = '';
+  state.notifOpen = false;
   render();
 });
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('click', (e) => {
+    if (!state.notifOpen) return;
+    if (!e.target?.closest?.('.notif-wrap')) {
+      state.notifOpen = false;
+      renderUserActions(location.hash === '#/portal' ? state.portalView : '');
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.notifOpen) {
+      state.notifOpen = false;
+      renderUserActions(location.hash === '#/portal' ? state.portalView : '');
+    }
+  });
+}
 
 if (!location.hash) location.hash = '#/home';
 initApp();
