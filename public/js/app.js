@@ -280,6 +280,7 @@ const state = {
   supabaseUrl: '',
   supabaseAnonKey: '',
   oauthProviders: { google: null },
+  isOffline: typeof navigator !== 'undefined' && navigator.onLine === false,
   authInitializing: true,
   loadingData: false,
   appError: '',
@@ -449,6 +450,134 @@ let profileWatchUserId = '';
 let lastSessionVerifyTs = 0;
 let sessionVerifyInFlight = null;
 let revokingInProgress = false;
+let lastConnectivityProbeTs = 0;
+let connectivityProbeInFlight = null;
+
+function isBrowserOffline() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return true;
+  }
+  return Boolean(state.isOffline);
+}
+
+function setOfflineState(offline, announce = true) {
+  const next = Boolean(offline);
+  const changed = state.isOffline !== next;
+  state.isOffline = next;
+  if (next) {
+    state.notifOpen = false;
+    if (modalEl?.open) modalEl.close();
+  }
+  if (changed) {
+    if (announce) {
+      showToast(next ? 'Internet disconnected. Access paused until reconnected.' : 'Internet connection restored.');
+    }
+    render();
+  }
+}
+
+function requireOnlineConnection() {
+  if (!isBrowserOffline()) return true;
+  setOfflineState(true, false);
+  showToast('Internet connection required for this action.');
+  render();
+  return false;
+}
+
+function isNetworkFailureError(err) {
+  if (!err) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('internet_disconnected') ||
+    msg.includes('load failed') ||
+    msg.includes('network request failed')
+  );
+}
+
+async function probeInternetConnectivity(force = false) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    setOfflineState(true, !force);
+    return false;
+  }
+  if (typeof fetch !== 'function') {
+    return !state.isOffline;
+  }
+  const now = Date.now();
+  if (!force && state.isOffline === false && now - lastConnectivityProbeTs < 4000) {
+    return true;
+  }
+  if (connectivityProbeInFlight) {
+    return connectivityProbeInFlight;
+  }
+
+  lastConnectivityProbeTs = now;
+  const baseUrl = (state.supabaseUrl || PUBLIC_SUPABASE_FALLBACK.supabaseUrl).replace(/\/+$/, '');
+  const anonKey = state.supabaseAnonKey || PUBLIC_SUPABASE_FALLBACK.supabaseAnonKey;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+
+  connectivityProbeInFlight = (async () => {
+    try {
+      const res = await fetch(`${baseUrl}/auth/v1/settings?ping=${Date.now()}`, {
+        headers: { apikey: anonKey },
+        cache: 'no-store',
+        signal: controller?.signal
+      });
+      if (timer) clearTimeout(timer);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setOfflineState(true, false);
+        return false;
+      }
+      if (res) {
+        if (state.isOffline) setOfflineState(false, true);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      if (force || (err?.name !== 'AbortError' && isNetworkFailureError(err))) {
+        setOfflineState(true, true);
+        return false;
+      }
+      return !state.isOffline;
+    } finally {
+      connectivityProbeInFlight = null;
+    }
+  })();
+
+  return connectivityProbeInFlight;
+}
+
+async function retryOnlineConnection() {
+  const btn = $('#offline-retry-btn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Checking Connection...';
+  }
+  const online = await probeInternetConnectivity(true);
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = 'Retry Connection';
+  }
+  if (!online) {
+    showToast('Still offline. Please check your Wi-Fi or mobile data.');
+    render();
+    return;
+  }
+  if (!state.supabaseConfigured || !state.supabase) {
+    await initApp();
+  } else {
+    await Promise.all([loadPublicData(), loadProtectedData()]);
+    if (state.currentUser?.id) {
+      await verifySessionActive(true);
+      if (state.currentUser?.id) subscribeProfileWatch(state.currentUser.id);
+    }
+    render();
+  }
+}
 
 function purgeAuthAndClientStorage() {
   const clearMatching = (store) => {
@@ -2117,6 +2246,22 @@ const Views = {
         </div>
       </div>
     </div>
+  `,
+
+  offlinePage: () => `
+    <div style="min-height:60vh; display:flex; align-items:center; justify-content:center; padding:32px 0;">
+      <div class="glass-panel accent-top" style="max-width:560px; width:100%; text-align:center; padding:44px 30px;">
+        <span class="badge" style="margin-bottom:14px; color:var(--red);">Connection Offline</span>
+        <div style="font-family:'Anton', sans-serif; font-size:clamp(3rem, 9vw, 5.2rem); line-height:0.95; color:var(--red); letter-spacing:2px;">NO INTERNET</div>
+        <h1 style="margin:12px 0 10px;">Internet Connection Required</h1>
+        <p style="opacity:0.82; line-height:1.6; margin:0 auto 24px; max-width:44ch;">
+          Your internet connection appears to be turned off. Navigation tabs, features, client portal, and Sign In are locked while offline to protect live workspace data.
+        </p>
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+          <button type="button" id="offline-retry-btn" class="btn c" onclick="retryOnlineConnection()">Retry Connection</button>
+        </div>
+      </div>
+    </div>
   `
 };
 
@@ -2132,6 +2277,8 @@ function replaceHashSilently(hash) {
 }
 
 function navigatePortal(view) {
+  if (!requireOnlineConnection()) return;
+  probeInternetConnectivity();
   state.notifOpen = false;
   if (!state.currentUser) {
     location.hash = '#/login';
@@ -2364,6 +2511,35 @@ function recoverFromAppError() {
 }
 
 function render() {
+  if (isBrowserOffline()) {
+    state.isOffline = true;
+    state.notifOpen = false;
+    if (modalEl?.open) modalEl.close();
+    app.innerHTML = Views.offlinePage();
+    const navOffline = $('#navbar');
+    if (navOffline) {
+      navOffline.innerHTML = '<span class="nav-link" style="opacity:0.6; cursor:not-allowed;">Navigation disabled offline</span>';
+    }
+    const userBoxOffline = $('#user-status');
+    if (userBoxOffline) {
+      userBoxOffline.innerHTML = '<span class="badge" style="color:var(--red);">Offline</span>';
+    }
+    const footerOffline = $('footer');
+    if (footerOffline?.style) {
+      footerOffline.style.pointerEvents = 'none';
+      footerOffline.style.opacity = '0.55';
+    }
+    updateThemeIcon();
+    updateFooterContact();
+    return;
+  }
+
+  const footerOnline = $('footer');
+  if (footerOnline?.style) {
+    footerOnline.style.pointerEvents = '';
+    footerOnline.style.opacity = '';
+  }
+
   const callbackPending = isAuthCallbackUrl();
   const { route, params } = getHashInfo();
   const validRoutes = ['home', 'services', 'about', 'contact', 'login', 'portal'];
@@ -2579,6 +2755,7 @@ function handleServiceSelectChange(sel) {
 
 async function handleContactSubmit(e) {
   e.preventDefault();
+  if (!requireOnlineConnection()) return;
   const ready = await ensureSupabaseReady();
   if (!ready) {
     showToast('Unable to reach database right now. Please refresh and try again.');
@@ -2627,6 +2804,7 @@ async function handleContactSubmit(e) {
 
 async function handleLogin(e) {
   e.preventDefault();
+  if (!requireOnlineConnection()) return;
   const ready = await ensureSupabaseReady();
   if (!ready) {
     state.authNotice = 'Unable to load authentication service. Please refresh the page and check your internet connection.';
@@ -2694,6 +2872,7 @@ async function handleLogin(e) {
 
 async function handleRegister(e) {
   e.preventDefault();
+  if (!requireOnlineConnection()) return;
   const ready = await ensureSupabaseReady();
   if (!ready) {
     state.authNotice = 'Unable to load authentication service. Please refresh the page and check your internet connection.';
@@ -2779,6 +2958,7 @@ async function handleRegister(e) {
 }
 
 async function handleOAuthLogin(provider) {
+  if (!requireOnlineConnection()) return;
   if (provider !== 'google') {
     state.authNotice = 'Only Google Sign In is enabled.';
     render();
@@ -2850,6 +3030,7 @@ function openEditProfileModal() {
 
 async function handleSaveProfile(e, source = 'modal') {
   e.preventDefault();
+  if (!requireOnlineConnection()) return;
   if (!state.supabase || !state.currentUser) return;
 
   const waitSec = getRateLimitWaitSeconds('profile', 1, 10000);
@@ -2925,6 +3106,7 @@ async function logout() {
 
 async function handleCreateBrief(e) {
   e.preventDefault();
+  if (!requireOnlineConnection()) return;
   if (!state.supabase || !state.currentUser) return;
 
   const waitSec = getRateLimitWaitSeconds('brief', 1, 15000);
@@ -3625,10 +3807,29 @@ window.addEventListener('hashchange', () => {
   state.authNotice = '';
   state.appError = '';
   state.notifOpen = false;
+  if (isBrowserOffline()) {
+    setOfflineState(true, false);
+    render();
+    return;
+  }
+  probeInternetConnectivity();
   render();
 });
 
+window.addEventListener('offline', () => {
+  setOfflineState(true, true);
+});
+
+window.addEventListener('online', () => {
+  retryOnlineConnection();
+});
+
 window.addEventListener('focus', () => {
+  if (isBrowserOffline()) {
+    render();
+    return;
+  }
+  probeInternetConnectivity();
   verifySessionActive();
 });
 
@@ -3650,16 +3851,34 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('change', persistTargetDraft);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
+      if (isBrowserOffline()) {
+        setOfflineState(true, false);
+        render();
+        return;
+      }
+      probeInternetConnectivity();
       verifySessionActive();
     }
   });
   document.addEventListener('click', (e) => {
+    if (isBrowserOffline()) {
+      const target = e?.target;
+      const retryBtn = target?.closest?.('#offline-retry-btn');
+      const themeBtn = target?.closest?.('#theme-btn');
+      if (!retryBtn && !themeBtn && target?.closest?.('a, button')) {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        showToast('Internet connection required to access tabs and features.');
+        render();
+        return;
+      }
+    }
     if (!state.notifOpen) return;
     if (!e.target?.closest?.('.notif-wrap')) {
       state.notifOpen = false;
       renderUserActions(location.hash === '#/portal' ? state.portalView : '');
     }
-  });
+  }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.notifOpen) {
       state.notifOpen = false;
@@ -3670,6 +3889,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 
 setInterval(() => {
   if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+    probeInternetConnectivity();
     verifySessionActive();
   }
 }, 25000);
