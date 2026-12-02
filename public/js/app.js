@@ -280,7 +280,9 @@ const state = {
   supabaseUrl: '',
   supabaseAnonKey: '',
   oauthProviders: { google: null },
-  loadingData: true,
+  authInitializing: true,
+  loadingData: false,
+  appError: '',
   currentUser: null,
   services: [...CORE_SERVICES],
   works: [],
@@ -442,6 +444,171 @@ const PUBLIC_SUPABASE_FALLBACK = {
 };
 
 let initPromise = null;
+let profileWatchChannel = null;
+let profileWatchUserId = '';
+let lastSessionVerifyTs = 0;
+let sessionVerifyInFlight = null;
+let revokingInProgress = false;
+
+function purgeAuthAndClientStorage() {
+  const clearMatching = (store) => {
+    if (!store) return;
+    try {
+      const toRemove = [];
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i);
+        if (!k) continue;
+        if (
+          k.startsWith('sb-') ||
+          k.startsWith('supabase.auth') ||
+          k.startsWith('hype_draft_') ||
+          k.startsWith('hype_seen_notifs_') ||
+          k === 'hype_portal_state'
+        ) {
+          toRemove.push(k);
+        }
+      }
+      for (const k of toRemove) {
+        store.removeItem(k);
+      }
+    } catch {
+      // Ignore storage errors in sandboxed/private environments
+    }
+  };
+  clearMatching(typeof localStorage !== 'undefined' ? localStorage : null);
+  clearMatching(typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+}
+
+function unsubscribeProfileWatch() {
+  if (profileWatchChannel && state.supabase?.removeChannel) {
+    try {
+      state.supabase.removeChannel(profileWatchChannel);
+    } catch {
+      // Ignore cleanup failures
+    }
+  }
+  profileWatchChannel = null;
+  profileWatchUserId = '';
+}
+
+async function forceRevokedSignOut(reason = 'Your account access has been revoked by an administrator.') {
+  if (revokingInProgress) return;
+  revokingInProgress = true;
+  try {
+    unsubscribeProfileWatch();
+    state.currentUser = null;
+    state.portalView = '';
+    state.notifOpen = false;
+    state.adminTab = 'briefs';
+    state.authTab = 'login';
+    state.preselectedService = '';
+    state.userBriefs = [];
+    state.allBriefs = [];
+    state.inquiries = [];
+    state.clients = [];
+    state.authNotice = reason;
+
+    clearDraftFields(['bf-', 'page-prof-', 'srv-', 'wrk-', 'set-']);
+    purgeAuthAndClientStorage();
+    if (modalEl?.open) modalEl.close();
+
+    if (state.supabase?.auth?.signOut) {
+      try {
+        await state.supabase.auth.signOut({ scope: 'local' });
+      } catch {
+        // Ignore network errors while clearing local session
+      }
+    }
+
+    if (location.hash !== '#/login') {
+      replaceHashSilently('#/login');
+    }
+    showToast('Account access revoked. Signed out of this device.');
+    render();
+  } finally {
+    revokingInProgress = false;
+  }
+}
+
+function subscribeProfileWatch(userId) {
+  if (!state.supabase || !userId || !state.supabase.channel) return;
+  if (profileWatchUserId === userId && profileWatchChannel) return;
+  unsubscribeProfileWatch();
+
+  profileWatchUserId = userId;
+  try {
+    profileWatchChannel = state.supabase
+      .channel(`profile-watch-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles', filter: `id=eq.${userId}` },
+        async (payload) => {
+          if (!state.currentUser || state.currentUser.id !== userId) return;
+          if (payload?.eventType === 'DELETE' || payload?.new?.is_active === false) {
+            await forceRevokedSignOut('Your account access has been revoked by an administrator.');
+            return;
+          }
+          if (payload?.new) {
+            const nextRole = payload.new.role || state.currentUser.role;
+            const nextSwitch = nextRole === 'admin' && Boolean(payload.new.can_switch_views);
+            const changed = nextRole !== state.currentUser.role || nextSwitch !== state.currentUser.canSwitchViews;
+            state.currentUser.role = nextRole;
+            state.currentUser.canSwitchViews = nextSwitch;
+            if (changed) {
+              await loadProtectedData();
+              render();
+            }
+          }
+        }
+      )
+      .subscribe();
+  } catch (err) {
+    console.warn('Realtime profile watch skipped:', err);
+  }
+}
+
+async function verifySessionActive(force = false) {
+  if (!state.supabaseConfigured || !state.supabase || !state.currentUser?.id || state.authBusy || revokingInProgress) {
+    return;
+  }
+  const now = Date.now();
+  if (!force && now - lastSessionVerifyTs < 8000) return;
+  if (sessionVerifyInFlight) return sessionVerifyInFlight;
+
+  lastSessionVerifyTs = now;
+  const currentId = state.currentUser.id;
+  sessionVerifyInFlight = (async () => {
+    try {
+      const { data, error } = await state.supabase
+        .from('profiles')
+        .select('id, role, can_switch_views, is_active')
+        .eq('id', currentId)
+        .maybeSingle();
+
+      if (!error && (!data || data.is_active === false)) {
+        await forceRevokedSignOut('Your account access has been revoked by an administrator.');
+        return;
+      }
+
+      if (data && state.currentUser && state.currentUser.id === currentId) {
+        const nextRole = data.role || 'user';
+        const nextSwitch = nextRole === 'admin' && Boolean(data.can_switch_views);
+        if (nextRole !== state.currentUser.role || nextSwitch !== state.currentUser.canSwitchViews) {
+          state.currentUser.role = nextRole;
+          state.currentUser.canSwitchViews = nextSwitch;
+          await loadProtectedData();
+          render();
+        }
+      }
+    } catch {
+      // Ignore transient offline errors during background verification
+    } finally {
+      sessionVerifyInFlight = null;
+    }
+  })();
+
+  return sessionVerifyInFlight;
+}
 
 function isAuthCallbackUrl() {
   const hash = location.hash || '';
@@ -547,11 +714,12 @@ async function syncUserProfile(sessionUser) {
     }
   }
 
-  if (profile && profile.is_active === false) {
-    state.currentUser = null;
-    state.portalView = '';
-    state.authNotice = 'Your account access has been revoked by an administrator.';
-    await state.supabase.auth.signOut();
+  if ((!error && !profile) || (profile && profile.is_active === false)) {
+    await forceRevokedSignOut(
+      !profile
+        ? 'Your account access was removed or is no longer active.'
+        : 'Your account access has been revoked by an administrator.'
+    );
     return;
   }
 
@@ -568,10 +736,69 @@ async function syncUserProfile(sessionUser) {
     canSwitchViews: role === 'admin' && Boolean(profile?.can_switch_views),
     isActive: profile?.is_active !== false
   };
+  subscribeProfileWatch(sessionUser.id);
 }
 
 function canSwitchViews() {
   return Boolean(state.currentUser?.role === 'admin' && state.currentUser?.canSwitchViews);
+}
+
+const PUBLIC_CACHE_KEY = 'hype_public_cache_v1';
+
+function hydratePublicCache() {
+  try {
+    const raw = localStorage.getItem(PUBLIC_CACHE_KEY);
+    if (!raw) return false;
+    const cached = JSON.parse(raw);
+    if (Array.isArray(cached?.services) && cached.services.length > 0) {
+      state.services = cached.services;
+    }
+    if (Array.isArray(cached?.works)) {
+      state.works = cached.works;
+    }
+    if (cached?.siteSettings && typeof cached.siteSettings === 'object') {
+      state.siteSettings = { ...DEFAULT_CONTACT_SETTINGS, ...cached.siteSettings };
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function writePublicCache() {
+  try {
+    localStorage.setItem(PUBLIC_CACHE_KEY, JSON.stringify({
+      services: state.services,
+      works: state.works,
+      siteSettings: state.siteSettings,
+      ts: Date.now()
+    }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function resolveImmediateSupabaseConfig() {
+  if (window.HYPE_CONFIG?.supabaseUrl && window.HYPE_CONFIG?.supabaseAnonKey) {
+    return window.HYPE_CONFIG;
+  }
+  return PUBLIC_SUPABASE_FALLBACK;
+}
+
+function refreshOAuthProvidersInBackground() {
+  if (!state.supabaseUrl || !state.supabaseAnonKey) return;
+  fetch(`${state.supabaseUrl}/auth/v1/settings`, {
+    headers: { apikey: state.supabaseAnonKey }
+  })
+    .then(res => (res.ok ? res.json() : null))
+    .then(json => {
+      if (json?.external) {
+        state.oauthProviders.google = Boolean(json.external.google);
+      }
+    })
+    .catch(() => {
+      // Non-critical background check
+    });
 }
 
 async function loadPublicData() {
@@ -601,6 +828,7 @@ async function loadPublicData() {
   } else {
     state.siteSettings = { ...DEFAULT_CONTACT_SETTINGS };
   }
+  writePublicCache();
 }
 
 async function loadProtectedData() {
@@ -655,12 +883,18 @@ async function refreshAllData() {
 async function initApp() {
   try {
     restoreSessionNavState();
+    hydratePublicCache();
     const urlAuthErr = readAuthErrorFromUrl();
     if (urlAuthErr) {
       state.authNotice = urlAuthErr;
     }
 
-    const [cfg, sdkReady] = await Promise.all([fetchSupabaseConfig(), loadSupabaseSdk()]);
+    const immediateCfg = resolveImmediateSupabaseConfig();
+    const sdkReady = window.supabase?.createClient ? true : await loadSupabaseSdk();
+    const cfg = (immediateCfg?.supabaseUrl && immediateCfg?.supabaseAnonKey)
+      ? immediateCfg
+      : await fetchSupabaseConfig();
+
     const hasKeys = Boolean(
       cfg?.supabaseUrl &&
       cfg?.supabaseAnonKey &&
@@ -704,6 +938,7 @@ async function initApp() {
               replaceHashSilently('#/portal');
             }
           } else {
+            unsubscribeProfileWatch();
             if (!state.currentUser && location.hash !== '#/portal') {
               return;
             }
@@ -719,36 +954,31 @@ async function initApp() {
         });
       }
 
-      try {
-        const settingsRes = await fetch(`${state.supabaseUrl}/auth/v1/settings`, {
-          headers: { apikey: state.supabaseAnonKey }
-        });
-        if (settingsRes.ok) {
-          const settingsJson = await settingsRes.json();
-          if (settingsJson?.external) {
-            state.oauthProviders.google = Boolean(settingsJson.external.google);
+      refreshOAuthProvidersInBackground();
+
+      const sessionTask = (async () => {
+        const { data: sessionData } = await state.supabase.auth.getSession();
+        if (sessionData?.session?.user) {
+          await syncUserProfile(sessionData.session.user);
+          if (state.currentUser && isAuthCallbackUrl()) {
+            state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
+            replaceHashSilently('#/portal');
           }
+          if (state.currentUser) {
+            await loadProtectedData();
+          }
+        } else if (urlAuthErr) {
+          replaceHashSilently('#/login');
         }
-      } catch (err) {
-        console.warn('Auth settings check skipped:', err);
-      }
+        state.authInitializing = false;
+      })();
 
-      const { data: sessionData } = await state.supabase.auth.getSession();
-      if (sessionData?.session?.user) {
-        await syncUserProfile(sessionData.session.user);
-        if (isAuthCallbackUrl()) {
-          state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
-          replaceHashSilently('#/portal');
-        }
-      } else if (urlAuthErr) {
-        replaceHashSilently('#/login');
-      }
-
-      await Promise.all([loadPublicData(), loadProtectedData()]);
+      await Promise.all([loadPublicData(), sessionTask]);
     }
   } catch (err) {
     console.warn('App initialization notice:', err);
   } finally {
+    state.authInitializing = false;
     state.loadingData = false;
     render();
   }
@@ -758,10 +988,14 @@ async function initApp() {
 // 3. HELPERS FOR PRICING & ROUTE PARAMS
 // ==============================================================================
 function getHashInfo() {
-  const raw = location.hash.slice(2) || 'home';
-  const [route, queryStr] = raw.split('?');
+  const hash = location.hash || '';
+  if (!hash || hash === '#' || hash === '#/') {
+    return { route: 'home', params: new URLSearchParams() };
+  }
+  const stripped = hash.startsWith('#/') ? hash.slice(2) : hash.slice(1);
+  const [route, queryStr] = stripped.split('?');
   const params = new URLSearchParams(queryStr || '');
-  return { route, params };
+  return { route: route || 'home', params };
 }
 
 function hasUsdPricing() {
@@ -1847,7 +2081,43 @@ const Views = {
         </div>
       </div>
     `;
-  }
+  },
+
+  notFound: () => `
+    <div style="min-height:60vh; display:flex; align-items:center; justify-content:center; padding:32px 0;">
+      <div class="glass-panel accent-top" style="max-width:560px; width:100%; text-align:center; padding:44px 30px;">
+        <span class="badge" style="margin-bottom:14px;">Error 404</span>
+        <div style="font-family:'Anton', sans-serif; font-size:clamp(4rem, 11vw, 6.5rem); line-height:0.95; color:var(--red); letter-spacing:2px;">404</div>
+        <h1 style="margin:12px 0 10px;">Page Not Found</h1>
+        <p style="opacity:0.8; line-height:1.6; margin:0 auto 26px; max-width:42ch;">
+          The page you are looking for does not exist or may have been moved. Jump back to our main showcase or reach out to our team.
+        </p>
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+          <a class="btn c" href="#/home">Go to Showcase &rarr;</a>
+          <a class="btn w" href="#/services">Services &amp; Pricing</a>
+          <a class="btn w" href="#/contact">Contact Us</a>
+        </div>
+      </div>
+    </div>
+  `,
+
+  errorPage: (message = '') => `
+    <div style="min-height:60vh; display:flex; align-items:center; justify-content:center; padding:32px 0;">
+      <div class="glass-panel accent-top" style="max-width:560px; width:100%; text-align:center; padding:44px 30px;">
+        <span class="badge" style="margin-bottom:14px;">Application Notice</span>
+        <div style="font-family:'Anton', sans-serif; font-size:clamp(3.4rem, 9vw, 5rem); line-height:0.95; color:var(--red); letter-spacing:2px;">ERROR</div>
+        <h1 style="margin:12px 0 10px;">Something Went Wrong</h1>
+        <p style="opacity:0.8; line-height:1.6; margin:0 auto 22px; max-width:44ch;">
+          We hit an unexpected issue while loading this screen. Your saved data is safe—use the button below to recover cleanly.
+        </p>
+        ${message ? `<div class="alert-banner error" style="text-align:left; font-size:12px; margin-bottom:20px;">${escapeHtml(message)}</div>` : ''}
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+          <button type="button" class="btn c" onclick="recoverFromAppError()">Return to Showcase &rarr;</button>
+          <a class="btn w" href="#/contact">Contact Support</a>
+        </div>
+      </div>
+    </div>
+  `
 };
 
 // ==============================================================================
@@ -2086,18 +2356,37 @@ function handleNotifItemClick(btn) {
   navigatePortal(portalTarget);
 }
 
+function recoverFromAppError() {
+  state.appError = '';
+  state.notifOpen = false;
+  location.hash = '#/home';
+  render();
+}
+
 function render() {
   const callbackPending = isAuthCallbackUrl();
   const { route, params } = getHashInfo();
   const validRoutes = ['home', 'services', 'about', 'contact', 'login', 'portal'];
-  let viewKey = validRoutes.includes(route) ? route : 'home';
+  let viewKey = validRoutes.includes(route) ? route : 'notFound';
 
-  if (!callbackPending && (!validRoutes.includes(route) || !location.hash)) {
+  if (state.appError) {
+    viewKey = 'error';
+  } else if (callbackPending && !validRoutes.includes(route)) {
+    viewKey = 'home';
+  } else if (!location.hash || location.hash === '#' || location.hash === '#/') {
     viewKey = 'home';
     replaceHashSilently('#/home');
+  } else if (!validRoutes.includes(route)) {
+    viewKey = 'notFound';
   }
 
   if (viewKey === 'portal' && !state.currentUser) {
+    if (state.authInitializing) {
+      app.innerHTML = '<div class="glass-panel" style="max-width:440px; margin:64px auto; text-align:center;"><p style="margin:0;">Restoring your workspace session...</p></div>';
+      updateThemeIcon();
+      updateFooterContact();
+      return;
+    }
     viewKey = 'login';
     replaceHashSilently('#/login');
   } else if (viewKey === 'login' && state.currentUser) {
@@ -2110,27 +2399,36 @@ function render() {
 
   let activePortalTab = '';
   let contentHtml = '';
-  if (viewKey === 'contact') {
-    contentHtml = Views.contact(params);
-  } else if (viewKey === 'portal') {
-    const isAdmin = state.currentUser.role === 'admin';
-    if (state.portalView === 'profile') {
-      activePortalTab = 'profile';
-      contentHtml = Views.profile();
-    } else if (state.portalView === 'admin' && isAdmin) {
-      activePortalTab = 'admin';
-      contentHtml = Views.admin();
-    } else if (isAdmin && (!canSwitchViews() || !state.portalView)) {
-      activePortalTab = 'admin';
-      state.portalView = 'admin';
-      contentHtml = Views.admin();
+  try {
+    if (viewKey === 'error') {
+      contentHtml = Views.errorPage(state.appError);
+    } else if (viewKey === 'notFound') {
+      contentHtml = Views.notFound();
+    } else if (viewKey === 'contact') {
+      contentHtml = Views.contact(params);
+    } else if (viewKey === 'portal') {
+      const isAdmin = state.currentUser.role === 'admin';
+      if (state.portalView === 'profile') {
+        activePortalTab = 'profile';
+        contentHtml = Views.profile();
+      } else if (state.portalView === 'admin' && isAdmin) {
+        activePortalTab = 'admin';
+        contentHtml = Views.admin();
+      } else if (isAdmin && (!canSwitchViews() || !state.portalView)) {
+        activePortalTab = 'admin';
+        state.portalView = 'admin';
+        contentHtml = Views.admin();
+      } else {
+        activePortalTab = 'user';
+        state.portalView = 'user';
+        contentHtml = Views.user();
+      }
     } else {
-      activePortalTab = 'user';
-      state.portalView = 'user';
-      contentHtml = Views.user();
+      contentHtml = Views[viewKey]();
     }
-  } else {
-    contentHtml = Views[viewKey]();
+  } catch (err) {
+    console.error('Render error:', err);
+    contentHtml = Views.errorPage(err?.message || 'Unexpected view error.');
   }
 
   app.innerHTML = contentHtml;
@@ -2372,6 +2670,10 @@ async function handleLogin(e) {
     clearRateEntry('login');
     state.authNotice = '';
     await syncUserProfile(data.user);
+    if (!state.currentUser) {
+      render();
+      return;
+    }
     await loadProtectedData();
     showToast(`Welcome, ${state.currentUser.name}!`);
     state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
@@ -2449,6 +2751,10 @@ async function handleRegister(e) {
     if (data.session?.user) {
       state.authNotice = '';
       await syncUserProfile(data.session.user);
+      if (!state.currentUser) {
+        render();
+        return;
+      }
       await loadProtectedData();
       showToast('Client account created!');
       state.portalView = 'user';
@@ -2591,8 +2897,13 @@ async function handleSaveProfile(e, source = 'modal') {
 }
 
 async function logout() {
+  unsubscribeProfileWatch();
   if (state.supabase) {
-    await state.supabase.auth.signOut();
+    try {
+      await state.supabase.auth.signOut();
+    } catch {
+      // Ignore network signOut error and wipe local session
+    }
   }
   state.currentUser = null;
   state.portalView = '';
@@ -2601,6 +2912,7 @@ async function logout() {
   state.preselectedService = '';
   saveSessionNavState();
   clearDraftFields(['bf-', 'page-prof-', 'srv-', 'wrk-', 'set-']);
+  purgeAuthAndClientStorage();
   state.userBriefs = [];
   state.allBriefs = [];
   state.inquiries = [];
@@ -2865,6 +3177,43 @@ async function handleUpdateUserAccess(userId, nextRole, nextSwitch) {
   render();
 }
 
+function purgeUserFromLocalState(userId, userEmail = '', removeProfile = false) {
+  const normalizedEmail = String(userEmail || '').trim().toLowerCase();
+  const isTargetBrief = (b) =>
+    b.user_id === userId ||
+    (normalizedEmail && String(b.user_email || '').trim().toLowerCase() === normalizedEmail);
+
+  state.allBriefs = state.allBriefs.filter(b => !isTargetBrief(b));
+  state.userBriefs = state.userBriefs.filter(b => !isTargetBrief(b));
+  if (normalizedEmail) {
+    state.inquiries = state.inquiries.filter(
+      inq => String(inq.email || '').trim().toLowerCase() !== normalizedEmail
+    );
+  }
+  if (removeProfile) {
+    state.clients = state.clients.filter(c => c.id !== userId);
+  } else {
+    const idx = state.clients.findIndex(c => c.id === userId);
+    if (idx !== -1) {
+      state.clients[idx] = {
+        ...state.clients[idx],
+        is_active: false,
+        role: 'user',
+        can_switch_views: false
+      };
+    }
+  }
+}
+
+async function clearUserDatabaseRecordsFallback(userId, userEmail) {
+  await state.supabase.from('briefs').delete().eq('user_id', userId);
+  const normalizedEmail = String(userEmail || '').trim().toLowerCase();
+  if (normalizedEmail) {
+    await state.supabase.from('briefs').delete().ilike('user_email', normalizedEmail);
+    await state.supabase.from('contact_messages').delete().ilike('email', normalizedEmail);
+  }
+}
+
 function handleToggleUserActiveFromBtn(btn) {
   const userId = btn?.dataset?.userId || '';
   const nextActive = btn?.dataset?.active === '1';
@@ -2876,6 +3225,31 @@ async function handleToggleUserActive(userId, nextActive) {
   if (userId === state.currentUser.id && !nextActive) {
     showToast('You cannot revoke your own active session.');
     return;
+  }
+
+  const target = state.clients.find(c => c.id === userId);
+  const targetEmail = target?.email || 'this user';
+
+  if (!nextActive) {
+    if (!confirm(`Revoke access for ${targetEmail}? This immediately signs out their device and clears all their briefs & inquiries from the database.`)) {
+      return;
+    }
+
+    if (typeof state.supabase.rpc === 'function') {
+      const { data: rpcData, error: rpcError } = await state.supabase.rpc('admin_clear_user_data', {
+        target_user_id: userId,
+        remove_profile: false
+      });
+
+      if (!rpcError && rpcData?.ok) {
+        purgeUserFromLocalState(userId, targetEmail, false);
+        showToast(`Revoked ${targetEmail}, cleared database records (${rpcData.cleared_briefs || 0} brief(s)), and signed out their device.`);
+        render();
+        return;
+      }
+    }
+
+    await clearUserDatabaseRecordsFallback(userId, targetEmail);
   }
 
   const updates = nextActive
@@ -2894,13 +3268,16 @@ async function handleToggleUserActive(userId, nextActive) {
     return;
   }
   if (!data) {
-    showToast('Run the latest supabase/schema.sql in Supabase SQL Editor to enable user revocation.');
+    showToast('Run the latest supabase/schema.sql in Supabase SQL Editor to enable full user revocation.');
     return;
   }
 
   const idx = state.clients.findIndex(c => c.id === userId);
   if (idx !== -1) state.clients[idx] = data;
-  showToast(nextActive ? `Restored access for ${data.email}.` : `Revoked user access for ${data.email}.`);
+  if (!nextActive) {
+    purgeUserFromLocalState(userId, data.email || targetEmail, false);
+  }
+  showToast(nextActive ? `Restored access for ${data.email}.` : `Revoked ${data.email}, cleared database records, and signed out active sessions.`);
   render();
 }
 
@@ -2916,7 +3293,23 @@ async function handleDeleteUser(userId, email) {
     showToast('You cannot remove your own account while signed in.');
     return;
   }
-  if (!confirm(`Remove ${email} from registered users? This revokes their profile and briefs access.`)) return;
+  if (!confirm(`Remove ${email}? This deletes their user profile, clears their briefs & inquiries from the database, and signs them out immediately.`)) return;
+
+  if (typeof state.supabase.rpc === 'function') {
+    const { data: rpcData, error: rpcError } = await state.supabase.rpc('admin_clear_user_data', {
+      target_user_id: userId,
+      remove_profile: true
+    });
+
+    if (!rpcError && rpcData?.ok) {
+      purgeUserFromLocalState(userId, email, true);
+      showToast(`Removed ${email} and cleared their database records (${rpcData.cleared_briefs || 0} brief(s)).`);
+      render();
+      return;
+    }
+  }
+
+  await clearUserDatabaseRecordsFallback(userId, email);
 
   const { error } = await state.supabase
     .from('profiles')
@@ -2928,8 +3321,8 @@ async function handleDeleteUser(userId, email) {
     return;
   }
 
-  state.clients = state.clients.filter(c => c.id !== userId);
-  showToast(`Removed ${email} from Users & Access.`);
+  purgeUserFromLocalState(userId, email, true);
+  showToast(`Removed ${email} and cleared their database records.`);
   render();
 }
 
@@ -3230,8 +3623,20 @@ async function handleDeleteWork(id) {
 window.addEventListener('hashchange', () => {
   state.contactSubmitted = false;
   state.authNotice = '';
+  state.appError = '';
   state.notifOpen = false;
   render();
+});
+
+window.addEventListener('focus', () => {
+  verifySessionActive();
+});
+
+window.addEventListener('error', (event) => {
+  if (!app || app.innerHTML.trim() === '') {
+    state.appError = event?.message || 'Unexpected application error.';
+    render();
+  }
 });
 
 if (typeof document !== 'undefined' && document.addEventListener) {
@@ -3243,6 +3648,11 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   };
   document.addEventListener('input', persistTargetDraft);
   document.addEventListener('change', persistTargetDraft);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      verifySessionActive();
+    }
+  });
   document.addEventListener('click', (e) => {
     if (!state.notifOpen) return;
     if (!e.target?.closest?.('.notif-wrap')) {
@@ -3258,6 +3668,13 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   });
 }
 
+setInterval(() => {
+  if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+    verifySessionActive();
+  }
+}, 25000);
+
+hydratePublicCache();
 restoreSessionNavState();
 if (!location.hash && !isAuthCallbackUrl()) location.hash = '#/home';
 render();

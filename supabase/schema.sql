@@ -323,6 +323,76 @@ CREATE TRIGGER before_contact_insert_guard
   BEFORE INSERT ON public.contact_messages
   FOR EACH ROW EXECUTE FUNCTION public.guard_contact_insert();
 
+CREATE OR REPLACE FUNCTION public.admin_clear_user_data(
+  target_user_id UUID,
+  remove_profile BOOLEAN DEFAULT FALSE
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  target_email TEXT;
+  cleared_briefs INT := 0;
+  cleared_inquiries INT := 0;
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Admin privileges required.';
+  END IF;
+
+  IF target_user_id IS NULL OR target_user_id = auth.uid() THEN
+    RAISE EXCEPTION 'Cannot revoke or remove your own active account.';
+  END IF;
+
+  SELECT LOWER(TRIM(email))
+    INTO target_email
+  FROM public.profiles
+  WHERE id = target_user_id;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'ok', FALSE,
+      'cleared_briefs', 0,
+      'cleared_inquiries', 0,
+      'removed_profile', FALSE
+    );
+  END IF;
+
+  DELETE FROM public.briefs
+  WHERE user_id = target_user_id
+     OR (target_email IS NOT NULL AND target_email <> '' AND LOWER(TRIM(user_email)) = target_email);
+  GET DIAGNOSTICS cleared_briefs = ROW_COUNT;
+
+  IF target_email IS NOT NULL AND target_email <> '' THEN
+    DELETE FROM public.contact_messages
+    WHERE LOWER(TRIM(email)) = target_email;
+    GET DIAGNOSTICS cleared_inquiries = ROW_COUNT;
+  END IF;
+
+  IF remove_profile THEN
+    DELETE FROM public.profiles
+    WHERE id = target_user_id;
+  ELSE
+    UPDATE public.profiles
+    SET is_active = FALSE,
+        role = 'user',
+        can_switch_views = FALSE
+    WHERE id = target_user_id;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', TRUE,
+    'cleared_briefs', cleared_briefs,
+    'cleared_inquiries', cleared_inquiries,
+    'removed_profile', remove_profile
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_clear_user_data(UUID, BOOLEAN) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_clear_user_data(UUID, BOOLEAN) TO authenticated;
+
 -- Database-level length & format guards (idempotent)
 DO $$
 BEGIN
@@ -379,11 +449,12 @@ DROP POLICY IF EXISTS "Users can update own profile name/company" ON public.prof
 DROP POLICY IF EXISTS "Users can update own profile or admin all" ON public.profiles;
 CREATE POLICY "Users can update own profile or admin all"
   ON public.profiles FOR UPDATE
-  USING (auth.uid() = id OR public.is_admin())
+  USING ((auth.uid() = id AND is_active = TRUE) OR public.is_admin())
   WITH CHECK (
     public.is_admin()
     OR (
       auth.uid() = id
+      AND is_active = TRUE
       AND role = (SELECT role FROM public.profiles WHERE id = auth.uid())
       AND can_switch_views = (SELECT can_switch_views FROM public.profiles WHERE id = auth.uid())
       AND is_active = (SELECT is_active FROM public.profiles WHERE id = auth.uid())
@@ -446,13 +517,22 @@ CREATE POLICY "Authenticated users can create own briefs"
 DROP POLICY IF EXISTS "Users update own briefs or admin updates any" ON public.briefs;
 CREATE POLICY "Users update own briefs or admin updates any"
   ON public.briefs FOR UPDATE
-  USING (auth.uid() = user_id OR public.is_admin())
-  WITH CHECK (auth.uid() = user_id OR public.is_admin());
+  USING (
+    (auth.uid() = user_id AND EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND is_active = TRUE))
+    OR public.is_admin()
+  )
+  WITH CHECK (
+    (auth.uid() = user_id AND EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND is_active = TRUE))
+    OR public.is_admin()
+  );
 
 DROP POLICY IF EXISTS "Users delete own briefs or admin deletes any" ON public.briefs;
 CREATE POLICY "Users delete own briefs or admin deletes any"
   ON public.briefs FOR DELETE
-  USING (auth.uid() = user_id OR public.is_admin());
+  USING (
+    (auth.uid() = user_id AND EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND is_active = TRUE))
+    OR public.is_admin()
+  );
 
 -- CONTACT MESSAGES POLICIES
 DROP POLICY IF EXISTS "Anyone can submit contact inquiry" ON public.contact_messages;
@@ -496,6 +576,28 @@ CREATE POLICY "Admins can update site settings"
 INSERT INTO public.site_settings (id)
 VALUES (1)
 ON CONFLICT (id) DO NOTHING;
+
+-- Enable Supabase Realtime events (UPDATE & DELETE) for public.profiles
+-- so revoked or removed accounts sign out immediately on open user devices.
+ALTER TABLE public.profiles REPLICA IDENTITY FULL;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = 'profiles'
+    ) THEN
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.profiles;
+    END IF;
+  END IF;
+EXCEPTION
+  WHEN duplicate_object OR undefined_object OR insufficient_privilege THEN
+    NULL;
+END $$;
 
 -- ==============================================================================
 -- BACKFILL MISSING PROFILES & PROMOTE PRIMARY ADMIN (mashcodes0@gmail.com)

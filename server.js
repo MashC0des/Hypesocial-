@@ -164,12 +164,19 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  let statusCode = 200;
   if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    filePath = path.join(PUBLIC_DIR, 'index.html');
+    const notFoundPage = path.join(PUBLIC_DIR, '404.html');
+    if (fs.existsSync(notFoundPage)) {
+      filePath = notFoundPage;
+      statusCode = 404;
+    } else {
+      filePath = path.join(PUBLIC_DIR, 'index.html');
+    }
   }
 
   const ext = path.extname(filePath).toLowerCase();
-  res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+  res.writeHead(statusCode, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
   if (req.method === 'HEAD') {
     res.end();
     return;
