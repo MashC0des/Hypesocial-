@@ -183,10 +183,96 @@ const DEFAULT_CONTACT_SETTINGS = {
   contact_address: 'VIP Road, Vesu, Surat, Gujarat 395007, India',
   contact_hours: 'Monday – Saturday, 10:00 AM – 7:00 PM IST',
   instagram_url: 'https://instagram.com',
-  linkedin_url: 'https://linkedin.com',
-  twitter_url: 'https://twitter.com',
+  facebook_url: 'https://facebook.com',
   whatsapp_url: 'https://whatsapp.com'
 };
+
+const DRAFT_FIELDS = new Set([
+  'ct-name', 'ct-email', 'ct-phone', 'ct-service', 'ct-subject', 'ct-message',
+  'bf-title', 'bf-service', 'bf-custom-budget', 'bf-custom-desc', 'bf-deliv',
+  'reg-name', 'reg-co', 'reg-biz-desc', 'reg-email', 'auth-email',
+  'page-prof-name', 'page-prof-company', 'page-prof-desc',
+  'srv-title', 'srv-inr', 'srv-usd', 'srv-dur', 'srv-desc', 'srv-features',
+  'wrk-title', 'wrk-client', 'wrk-region', 'wrk-cat', 'wrk-year', 'wrk-desc',
+  'set-email', 'set-phone', 'set-address', 'set-hours', 'set-ig', 'set-fb', 'set-wa'
+]);
+
+const memoryDrafts = {};
+
+function saveDraftField(id, value) {
+  if (!DRAFT_FIELDS.has(id)) return;
+  memoryDrafts[id] = value;
+  try {
+    localStorage.setItem(`hype_draft_${id}`, String(value));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readDraftField(id) {
+  try {
+    const val = localStorage.getItem(`hype_draft_${id}`);
+    if (val !== null) return val;
+  } catch {
+    // Fallback
+  }
+  return Object.prototype.hasOwnProperty.call(memoryDrafts, id) ? memoryDrafts[id] : null;
+}
+
+function clearDraftFields(prefixes) {
+  const list = Array.isArray(prefixes) ? prefixes : [prefixes];
+  for (const id of DRAFT_FIELDS) {
+    if (list.some(p => id.startsWith(p))) {
+      delete memoryDrafts[id];
+      try {
+        localStorage.removeItem(`hype_draft_${id}`);
+      } catch {
+        // Ignore
+      }
+    }
+  }
+}
+
+function restoreFormDrafts() {
+  for (const id of DRAFT_FIELDS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const saved = readDraftField(id);
+    if (saved === null) continue;
+    if (id === 'bf-service' && state.preselectedService) continue;
+    el.value = saved;
+    if (id === 'bf-service') {
+      const selectedOpt = el.options?.[el.selectedIndex];
+      const budget = selectedOpt?.getAttribute('data-budget');
+      const budInput = $('#bf-budget');
+      if (budInput && budget !== null) budInput.value = budget;
+      toggleBriefPlanFields(el.value);
+    }
+  }
+}
+
+function saveSessionNavState() {
+  try {
+    sessionStorage.setItem('hype_portal_state', JSON.stringify({
+      portalView: state.portalView || '',
+      adminTab: state.adminTab || 'briefs'
+    }));
+  } catch {
+    // Ignore
+  }
+}
+
+function restoreSessionNavState() {
+  try {
+    const raw = sessionStorage.getItem('hype_portal_state');
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed?.portalView) state.portalView = parsed.portalView;
+    if (parsed?.adminTab) state.adminTab = parsed.adminTab;
+  } catch {
+    // Ignore
+  }
+}
 
 const state = {
   supabase: null,
@@ -436,7 +522,7 @@ async function syncUserProfile(sessionUser) {
 
   let { data: profile, error } = await state.supabase
     .from('profiles')
-    .select('id, name, company, business_description, email, role, can_switch_views')
+    .select('id, name, company, business_description, email, role, can_switch_views, is_active')
     .eq('id', sessionUser.id)
     .maybeSingle();
 
@@ -444,12 +530,29 @@ async function syncUserProfile(sessionUser) {
     console.warn('Profile fetch error:', error.message);
     const fallback = await state.supabase
       .from('profiles')
-      .select('id, name, company, email, role')
+      .select('id, name, company, business_description, email, role, can_switch_views')
       .eq('id', sessionUser.id)
       .maybeSingle();
     if (!fallback.error) {
       profile = fallback.data;
+    } else {
+      const minFallback = await state.supabase
+        .from('profiles')
+        .select('id, name, company, email, role')
+        .eq('id', sessionUser.id)
+        .maybeSingle();
+      if (!minFallback.error) {
+        profile = minFallback.data;
+      }
     }
+  }
+
+  if (profile && profile.is_active === false) {
+    state.currentUser = null;
+    state.portalView = '';
+    state.authNotice = 'Your account access has been revoked by an administrator.';
+    await state.supabase.auth.signOut();
+    return;
   }
 
   const meta = sessionUser.user_metadata || {};
@@ -462,7 +565,8 @@ async function syncUserProfile(sessionUser) {
     businessDescription: profile?.business_description || meta.business_description || '',
     email: resolvedEmail,
     role,
-    canSwitchViews: role === 'admin' && Boolean(profile?.can_switch_views)
+    canSwitchViews: role === 'admin' && Boolean(profile?.can_switch_views),
+    isActive: profile?.is_active !== false
   };
 }
 
@@ -512,7 +616,7 @@ async function loadProtectedData() {
     const [briefsRes, inqRes, clientsRes] = await Promise.all([
       state.supabase.from('briefs').select('*').order('id', { ascending: false }),
       state.supabase.from('contact_messages').select('*').order('id', { ascending: false }),
-      state.supabase.from('profiles').select('id, name, company, business_description, email, role, can_switch_views, created_at').order('created_at', { ascending: false })
+      state.supabase.from('profiles').select('id, name, company, business_description, email, role, can_switch_views, is_active, created_at').order('created_at', { ascending: false })
     ]);
     if (!briefsRes.error && briefsRes.data) {
       state.allBriefs = briefsRes.data;
@@ -524,7 +628,7 @@ async function loadProtectedData() {
     } else if (clientsRes.error) {
       const fallbackClients = await state.supabase
         .from('profiles')
-        .select('id, name, company, business_description, email, role, created_at')
+        .select('id, name, company, business_description, email, role, can_switch_views, created_at')
         .order('created_at', { ascending: false });
       if (!fallbackClients.error && fallbackClients.data) {
         state.clients = fallbackClients.data;
@@ -550,6 +654,7 @@ async function refreshAllData() {
 
 async function initApp() {
   try {
+    restoreSessionNavState();
     const urlAuthErr = readAuthErrorFromUrl();
     if (urlAuthErr) {
       state.authNotice = urlAuthErr;
@@ -575,13 +680,33 @@ async function initApp() {
           if (state.authBusy) return;
           if (session?.user) {
             clearRateEntry('login');
+            const prevUser = state.currentUser;
+            const sameUser = Boolean(prevUser && prevUser.id === session.user.id);
+            const callbackPending = isAuthCallbackUrl();
             await syncUserProfile(session.user);
+            if (!state.currentUser) {
+              render();
+              return;
+            }
+            const permissionsChanged = !prevUser ||
+              prevUser.role !== state.currentUser.role ||
+              prevUser.canSwitchViews !== state.currentUser.canSwitchViews;
+
+            // Avoid resetting active form fields when browser tab regains focus & refreshes token
+            if (sameUser && !permissionsChanged && !callbackPending && location.hash !== '#/login') {
+              return;
+            }
+
             await loadProtectedData();
-            if (event === 'SIGNED_IN' && (!location.hash || location.hash === '#/login' || isAuthCallbackUrl())) {
+            if (event === 'SIGNED_IN' && (!location.hash || location.hash === '#/login' || callbackPending)) {
               state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
+              saveSessionNavState();
               replaceHashSilently('#/portal');
             }
           } else {
+            if (!state.currentUser && location.hash !== '#/portal') {
+              return;
+            }
             state.currentUser = null;
             state.portalView = '';
             state.notifOpen = false;
@@ -1002,6 +1127,20 @@ const Views = {
                 <div class="contact-info-card">
                   <small>Studio Hours</small>
                   <div>${escapeHtml(cfg.contact_hours)}</div>
+                </div>
+                <div class="contact-info-card">
+                  <small>Social Channels</small>
+                  <div class="social-links" style="margin-top:8px;">
+                    <a href="${escapeHtml(sanitizeExternalUrl(cfg.instagram_url, 'https://instagram.com'))}" target="_blank" rel="noopener noreferrer" class="social-btn contact-social-btn" title="Instagram" aria-label="Instagram">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+                    </a>
+                    <a href="${escapeHtml(sanitizeExternalUrl(cfg.facebook_url, 'https://facebook.com'))}" target="_blank" rel="noopener noreferrer" class="social-btn contact-social-btn" title="Facebook" aria-label="Facebook">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>
+                    </a>
+                    <a href="${escapeHtml(sanitizeExternalUrl(cfg.whatsapp_url, 'https://whatsapp.com'))}" target="_blank" rel="noopener noreferrer" class="social-btn contact-social-btn" title="WhatsApp" aria-label="WhatsApp">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+                    </a>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1427,6 +1566,7 @@ const Views = {
       const isSelf = c.id === state.currentUser?.id;
       const isAccountAdmin = c.role === 'admin';
       const hasSwitch = Boolean(c.can_switch_views);
+      const isActive = c.is_active !== false;
       return `
         <div class="brief-card">
           <div class="brief-top">
@@ -1437,6 +1577,7 @@ const Views = {
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
               <span class="status-pill ${isAccountAdmin ? 'Approved' : 'Submitted'}">${isAccountAdmin ? 'Admin' : 'Client'}</span>
               ${isAccountAdmin ? `<span class="tag">${hasSwitch ? 'Client Switch ON' : 'Admin-Only'}</span>` : ''}
+              ${!isActive ? '<span class="status-pill Rejected">Revoked</span>' : ''}
               <span class="tag">${escapeHtml(new Date(c.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))}</span>
             </div>
           </div>
@@ -1449,16 +1590,28 @@ const Views = {
                 ${hasSwitch ? 'Disable Client Switch' : 'Enable Client Switch'}
               </button>
               ${!isSelf ? `
-                <button class="btn sm danger" data-user-id="${escapeHtml(c.id)}" data-role="user" data-switch="0" onclick="handleUpdateUserAccessFromBtn(this)">
+                <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="user" data-switch="0" onclick="handleUpdateUserAccessFromBtn(this)">
                   Revoke Admin
+                </button>
+                <button class="btn sm ${isActive ? 'danger' : 'c'}" data-user-id="${escapeHtml(c.id)}" data-active="${isActive ? '0' : '1'}" onclick="handleToggleUserActiveFromBtn(this)">
+                  ${isActive ? 'Revoke User Access' : 'Restore Access'}
+                </button>
+                <button class="btn sm danger" data-user-id="${escapeHtml(c.id)}" data-email="${escapeHtml(c.email)}" onclick="handleDeleteUserFromBtn(this)">
+                  Remove User
                 </button>
               ` : ''}
             ` : `
-              <button class="btn sm c" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="0" ${adminLimitReached ? 'disabled title="Maximum 4 admin accounts reached"' : ''} onclick="handleUpdateUserAccessFromBtn(this)">
+              <button class="btn sm c" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="0" ${adminLimitReached || !isActive ? 'disabled title="Available for active accounts within 4-admin cap"' : ''} onclick="handleUpdateUserAccessFromBtn(this)">
                 Make Admin (Admin-Only)
               </button>
-              <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="1" ${adminLimitReached ? 'disabled title="Maximum 4 admin accounts reached"' : ''} onclick="handleUpdateUserAccessFromBtn(this)">
+              <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="1" ${adminLimitReached || !isActive ? 'disabled title="Available for active accounts within 4-admin cap"' : ''} onclick="handleUpdateUserAccessFromBtn(this)">
                 Make Admin + Client Switch
+              </button>
+              <button class="btn sm ${isActive ? 'danger' : 'c'}" data-user-id="${escapeHtml(c.id)}" data-active="${isActive ? '0' : '1'}" onclick="handleToggleUserActiveFromBtn(this)">
+                ${isActive ? 'Revoke User Access' : 'Restore Access'}
+              </button>
+              <button class="btn sm danger" data-user-id="${escapeHtml(c.id)}" data-email="${escapeHtml(c.email)}" onclick="handleDeleteUserFromBtn(this)">
+                Remove User
               </button>
             `}
           </div>
@@ -1659,11 +1812,8 @@ const Views = {
               <label>Instagram URL</label>
               <input id="set-ig" type="url" maxlength="250" value="${escapeHtml(cfg.instagram_url)}">
 
-              <label>LinkedIn URL</label>
-              <input id="set-li" type="url" maxlength="250" value="${escapeHtml(cfg.linkedin_url)}">
-
-              <label>X / Twitter URL</label>
-              <input id="set-tw" type="url" maxlength="250" value="${escapeHtml(cfg.twitter_url)}">
+              <label>Facebook URL</label>
+              <input id="set-fb" type="url" maxlength="250" value="${escapeHtml(cfg.facebook_url)}">
 
               <label>WhatsApp URL</label>
               <input id="set-wa" type="url" maxlength="250" value="${escapeHtml(cfg.whatsapp_url)}">
@@ -1725,6 +1875,7 @@ function navigatePortal(view) {
     view = 'admin';
   }
   state.portalView = view;
+  saveSessionNavState();
   if (location.hash !== '#/portal') {
     location.hash = '#/portal';
   } else {
@@ -1983,6 +2134,7 @@ function render() {
   }
 
   app.innerHTML = contentHtml;
+  restoreFormDrafts();
 
   const nav = $('#navbar');
   if (nav) {
@@ -2017,7 +2169,11 @@ function render() {
 
   updateThemeIcon();
   updateFooterContact();
-  window.scrollTo(0, 0);
+  const nextRouteKey = `${viewKey}:${activePortalTab}:${state.adminTab}`;
+  if (render.lastRouteKey !== nextRouteKey) {
+    render.lastRouteKey = nextRouteKey;
+    window.scrollTo(0, 0);
+  }
 }
 
 function updateFooterContact() {
@@ -2043,8 +2199,7 @@ function updateFooterContact() {
 
   const socialMap = [
     ['#footer-social-ig', cfg.instagram_url, 'https://instagram.com'],
-    ['#footer-social-li', cfg.linkedin_url, 'https://linkedin.com'],
-    ['#footer-social-tw', cfg.twitter_url, 'https://twitter.com'],
+    ['#footer-social-fb', cfg.facebook_url, 'https://facebook.com'],
     ['#footer-social-wa', cfg.whatsapp_url, 'https://whatsapp.com']
   ];
   for (const [sel, val, fallback] of socialMap) {
@@ -2063,6 +2218,7 @@ function setCurrencyMode(mode) {
 
 function switchAdminTab(tab) {
   state.adminTab = tab;
+  saveSessionNavState();
   render();
 }
 
@@ -2165,6 +2321,7 @@ async function handleContactSubmit(e) {
   }
 
   recordRateHit('contact', 1, 30000);
+  clearDraftFields('ct-');
   state.contactSubmitted = true;
   showToast('Inquiry sent! We will contact you shortly.');
   render();
@@ -2424,6 +2581,7 @@ async function handleSaveProfile(e, source = 'modal') {
   }
 
   recordRateHit('profile', 1, 10000);
+  clearDraftFields('page-prof-');
   state.currentUser.name = name;
   state.currentUser.company = company;
   state.currentUser.businessDescription = business_description;
@@ -2441,6 +2599,8 @@ async function logout() {
   state.notifOpen = false;
   state.adminTab = 'briefs';
   state.preselectedService = '';
+  saveSessionNavState();
+  clearDraftFields(['bf-', 'page-prof-', 'srv-', 'wrk-', 'set-']);
   state.userBriefs = [];
   state.allBriefs = [];
   state.inquiries = [];
@@ -2501,6 +2661,7 @@ async function handleCreateBrief(e) {
   }
 
   recordRateHit('brief', 1, 15000);
+  clearDraftFields('bf-');
   state.preselectedService = '';
   state.userBriefs.unshift(data);
   if (state.currentUser.role === 'admin') state.allBriefs.unshift(data);
@@ -2666,12 +2827,23 @@ async function handleUpdateUserAccess(userId, nextRole, nextSwitch) {
     return;
   }
 
-  const { data, error } = await state.supabase
+  let { data, error } = await state.supabase
     .from('profiles')
     .update({ role: nextRole, can_switch_views: Boolean(nextSwitch) })
     .eq('id', userId)
-    .select('id, name, company, business_description, email, role, can_switch_views, created_at')
+    .select('id, name, company, business_description, email, role, can_switch_views, is_active, created_at')
     .maybeSingle();
+
+  if (error && String(error.message || '').includes('is_active')) {
+    const retry = await state.supabase
+      .from('profiles')
+      .update({ role: nextRole, can_switch_views: Boolean(nextSwitch) })
+      .eq('id', userId)
+      .select('id, name, company, business_description, email, role, can_switch_views, created_at')
+      .maybeSingle();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     showToast(`Access update failed: ${error.message}`);
@@ -2679,7 +2851,7 @@ async function handleUpdateUserAccess(userId, nextRole, nextSwitch) {
   }
 
   if (!data) {
-    showToast('Run the latest supabase/schema.sql in Supabase SQL Editor to enable admin role management.');
+    showToast('Run the latest supabase/schema.sql in Supabase SQL Editor to enable admin user management.');
     return;
   }
 
@@ -2690,6 +2862,74 @@ async function handleUpdateUserAccess(userId, nextRole, nextSwitch) {
     state.currentUser.canSwitchViews = data.role === 'admin' && Boolean(data.can_switch_views);
   }
   showToast(`Updated ${data.email}: ${data.role}${data.role === 'admin' ? (data.can_switch_views ? ' (Client Switch ON)' : ' (Admin-Only)') : ''}.`);
+  render();
+}
+
+function handleToggleUserActiveFromBtn(btn) {
+  const userId = btn?.dataset?.userId || '';
+  const nextActive = btn?.dataset?.active === '1';
+  handleToggleUserActive(userId, nextActive);
+}
+
+async function handleToggleUserActive(userId, nextActive) {
+  if (!requireAdminSession() || !userId) return;
+  if (userId === state.currentUser.id && !nextActive) {
+    showToast('You cannot revoke your own active session.');
+    return;
+  }
+
+  const updates = nextActive
+    ? { is_active: true }
+    : { is_active: false, role: 'user', can_switch_views: false };
+
+  const { data, error } = await state.supabase
+    .from('profiles')
+    .update(updates)
+    .eq('id', userId)
+    .select('id, name, company, business_description, email, role, can_switch_views, is_active, created_at')
+    .maybeSingle();
+
+  if (error) {
+    showToast(`User access update failed: ${error.message}`);
+    return;
+  }
+  if (!data) {
+    showToast('Run the latest supabase/schema.sql in Supabase SQL Editor to enable user revocation.');
+    return;
+  }
+
+  const idx = state.clients.findIndex(c => c.id === userId);
+  if (idx !== -1) state.clients[idx] = data;
+  showToast(nextActive ? `Restored access for ${data.email}.` : `Revoked user access for ${data.email}.`);
+  render();
+}
+
+function handleDeleteUserFromBtn(btn) {
+  const userId = btn?.dataset?.userId || '';
+  const email = btn?.dataset?.email || 'this user';
+  handleDeleteUser(userId, email);
+}
+
+async function handleDeleteUser(userId, email) {
+  if (!requireAdminSession() || !userId) return;
+  if (userId === state.currentUser.id) {
+    showToast('You cannot remove your own account while signed in.');
+    return;
+  }
+  if (!confirm(`Remove ${email} from registered users? This revokes their profile and briefs access.`)) return;
+
+  const { error } = await state.supabase
+    .from('profiles')
+    .delete()
+    .eq('id', userId);
+
+  if (error) {
+    showToast(`Could not remove user: ${error.message}`);
+    return;
+  }
+
+  state.clients = state.clients.filter(c => c.id !== userId);
+  showToast(`Removed ${email} from Users & Access.`);
   render();
 }
 
@@ -2710,8 +2950,7 @@ async function handleSaveSiteSettings(e) {
     contact_address: $('#set-address').value.trim(),
     contact_hours: $('#set-hours').value.trim(),
     instagram_url: sanitizeExternalUrl($('#set-ig').value, 'https://instagram.com'),
-    linkedin_url: sanitizeExternalUrl($('#set-li').value, 'https://linkedin.com'),
-    twitter_url: sanitizeExternalUrl($('#set-tw').value, 'https://twitter.com'),
+    facebook_url: sanitizeExternalUrl($('#set-fb').value, 'https://facebook.com'),
     whatsapp_url: sanitizeExternalUrl($('#set-wa').value, 'https://whatsapp.com'),
     updated_at: new Date().toISOString()
   };
@@ -2732,6 +2971,7 @@ async function handleSaveSiteSettings(e) {
     return;
   }
 
+  clearDraftFields('set-');
   state.siteSettings = { ...DEFAULT_CONTACT_SETTINGS, ...data };
   showToast('Contact Us details updated across website.');
   render();
@@ -2797,6 +3037,7 @@ async function handleCreateService(e) {
     return;
   }
 
+  clearDraftFields('srv-');
   state.services.push(data);
   showToast('Service published.');
   render();
@@ -2904,6 +3145,7 @@ async function handleCreateWork(e) {
     return;
   }
 
+  clearDraftFields('wrk-');
   state.works.push(data);
   showToast('Case study published.');
   render();
@@ -2993,6 +3235,14 @@ window.addEventListener('hashchange', () => {
 });
 
 if (typeof document !== 'undefined' && document.addEventListener) {
+  const persistTargetDraft = (e) => {
+    const el = e?.target;
+    if (el?.id && DRAFT_FIELDS.has(el.id)) {
+      saveDraftField(el.id, el.value);
+    }
+  };
+  document.addEventListener('input', persistTargetDraft);
+  document.addEventListener('change', persistTargetDraft);
   document.addEventListener('click', (e) => {
     if (!state.notifOpen) return;
     if (!e.target?.closest?.('.notif-wrap')) {
@@ -3008,6 +3258,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   });
 }
 
+restoreSessionNavState();
 if (!location.hash && !isAuthCallbackUrl()) location.hash = '#/home';
 render();
 initPromise = initApp();

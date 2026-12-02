@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   email TEXT UNIQUE NOT NULL,
   role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
   can_switch_views BOOLEAN NOT NULL DEFAULT FALSE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -21,6 +22,9 @@ ALTER TABLE public.profiles
 
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS can_switch_views BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- 2. SERVICES TABLE (Publicly readable, Admin manageable)
 CREATE TABLE IF NOT EXISTS public.services (
@@ -87,11 +91,13 @@ CREATE TABLE IF NOT EXISTS public.site_settings (
   contact_address TEXT NOT NULL DEFAULT 'VIP Road, Vesu, Surat, Gujarat 395007, India',
   contact_hours TEXT NOT NULL DEFAULT 'Monday – Saturday, 10:00 AM – 7:00 PM IST',
   instagram_url TEXT NOT NULL DEFAULT 'https://instagram.com',
-  linkedin_url TEXT NOT NULL DEFAULT 'https://linkedin.com',
-  twitter_url TEXT NOT NULL DEFAULT 'https://twitter.com',
+  facebook_url TEXT NOT NULL DEFAULT 'https://facebook.com',
   whatsapp_url TEXT NOT NULL DEFAULT 'https://whatsapp.com',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.site_settings
+  ADD COLUMN IF NOT EXISTS facebook_url TEXT NOT NULL DEFAULT 'https://facebook.com';
 
 -- ==============================================================================
 -- HELPER FUNCTIONS & TRIGGERS
@@ -107,7 +113,7 @@ AS $$
   SELECT EXISTS (
     SELECT 1
     FROM public.profiles
-    WHERE id = auth.uid() AND role = 'admin'
+    WHERE id = auth.uid() AND role = 'admin' AND is_active = TRUE
   );
 $$;
 
@@ -233,6 +239,7 @@ BEGIN
   NEW.email := OLD.email;
   NEW.role := OLD.role;
   NEW.can_switch_views := OLD.can_switch_views;
+  NEW.is_active := OLD.is_active;
   RETURN NEW;
 END;
 $$;
@@ -379,8 +386,14 @@ CREATE POLICY "Users can update own profile or admin all"
       auth.uid() = id
       AND role = (SELECT role FROM public.profiles WHERE id = auth.uid())
       AND can_switch_views = (SELECT can_switch_views FROM public.profiles WHERE id = auth.uid())
+      AND is_active = (SELECT is_active FROM public.profiles WHERE id = auth.uid())
     )
   );
+
+DROP POLICY IF EXISTS "Admins can delete profiles" ON public.profiles;
+CREATE POLICY "Admins can delete profiles"
+  ON public.profiles FOR DELETE
+  USING (public.is_admin() AND id <> auth.uid());
 
 -- SERVICES POLICIES
 DROP POLICY IF EXISTS "Anyone can view services" ON public.services;
@@ -425,7 +438,10 @@ CREATE POLICY "Users view own briefs and admins view all"
 DROP POLICY IF EXISTS "Authenticated users can create own briefs" ON public.briefs;
 CREATE POLICY "Authenticated users can create own briefs"
   ON public.briefs FOR INSERT
-  WITH CHECK (auth.uid() = user_id);
+  WITH CHECK (
+    auth.uid() = user_id
+    AND EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND is_active = TRUE)
+  );
 
 DROP POLICY IF EXISTS "Users update own briefs or admin updates any" ON public.briefs;
 CREATE POLICY "Users update own briefs or admin updates any"
