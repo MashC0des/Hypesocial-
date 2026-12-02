@@ -320,7 +320,9 @@ function escapeHtml(value) {
 
 function sanitizeExternalUrl(url, fallback = 'https://instagram.com') {
   const raw = String(url || '').trim();
+  if (!raw) return fallback;
   if (/^https?:\/\//i.test(raw)) return raw;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}([\/?#].*)?$/i.test(raw)) return `https://${raw}`;
   return fallback;
 }
 
@@ -452,6 +454,32 @@ let sessionVerifyInFlight = null;
 let revokingInProgress = false;
 let lastConnectivityProbeTs = 0;
 let connectivityProbeInFlight = null;
+let siteSettingsChannel = null;
+
+function subscribeSiteSettingsWatch() {
+  if (!state.supabase?.channel || siteSettingsChannel) return;
+  try {
+    siteSettingsChannel = state.supabase
+      .channel('site-settings-live')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'site_settings' },
+        (payload) => {
+          if (payload?.new && typeof payload.new === 'object') {
+            state.siteSettings = { ...DEFAULT_CONTACT_SETTINGS, ...payload.new };
+            writePublicCache();
+            updateFooterContact();
+            if (location.hash === '#/contact' || (location.hash === '#/portal' && state.portalView === 'admin' && state.adminTab === 'settings')) {
+              render();
+            }
+          }
+        }
+      )
+      .subscribe();
+  } catch {
+    // Non-critical live footer sync
+  }
+}
 
 function isBrowserOffline() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -1084,6 +1112,7 @@ async function initApp() {
       }
 
       refreshOAuthProvidersInBackground();
+      subscribeSiteSettingsWatch();
 
       const sessionTask = (async () => {
         const { data: sessionData } = await state.supabase.auth.getSession();
@@ -3530,25 +3559,39 @@ async function handleSaveSiteSettings(e) {
     updated_at: new Date().toISOString()
   };
 
-  const { data, error } = await state.supabase
-    .from('site_settings')
-    .upsert(payload, { onConflict: 'id' })
-    .select()
-    .single();
+  const { data, error: saveErr } = await (async () => {
+    let res = await state.supabase
+      .from('site_settings')
+      .upsert(payload, { onConflict: 'id' })
+      .select()
+      .single();
+
+    if (res.error && String(res.error.message || '').toLowerCase().includes('facebook_url')) {
+      const { facebook_url: _fb, ...legacyPayload } = payload;
+      res = await state.supabase
+        .from('site_settings')
+        .upsert(legacyPayload, { onConflict: 'id' })
+        .select()
+        .single();
+    }
+    return res;
+  })();
 
   if (btn) {
     btn.disabled = false;
     btn.textContent = 'Save Contact Settings';
   }
 
-  if (error) {
-    showToast(`Could not save contact settings: ${error.message}`);
+  if (saveErr) {
+    showToast(`Could not save contact settings: ${saveErr.message}`);
     return;
   }
 
   clearDraftFields('set-');
-  state.siteSettings = { ...DEFAULT_CONTACT_SETTINGS, ...data };
-  showToast('Contact Us details updated across website.');
+  state.siteSettings = { ...DEFAULT_CONTACT_SETTINGS, ...payload, ...(data || {}) };
+  writePublicCache();
+  updateFooterContact();
+  showToast('Contact Us details updated across website and footer.');
   render();
 }
 
@@ -3614,6 +3657,7 @@ async function handleCreateService(e) {
 
   clearDraftFields('srv-');
   state.services.push(data);
+  writePublicCache();
   showToast('Service published.');
   render();
 }
@@ -3681,6 +3725,7 @@ async function handleSaveEditService(e, id) {
   modalEl.close();
   const idx = state.services.findIndex(s => s.id === id);
   if (idx !== -1) state.services[idx] = data;
+  writePublicCache();
   showToast('Service updated.');
   render();
 }
@@ -3696,6 +3741,7 @@ async function handleDeleteService(id) {
   }
 
   state.services = state.services.filter(s => s.id !== id);
+  writePublicCache();
   showToast('Service deleted.');
   render();
 }
@@ -3722,6 +3768,7 @@ async function handleCreateWork(e) {
 
   clearDraftFields('wrk-');
   state.works.push(data);
+  writePublicCache();
   showToast('Case study published.');
   render();
 }
@@ -3783,6 +3830,7 @@ async function handleSaveEditWork(e, id) {
   modalEl.close();
   const idx = state.works.findIndex(w => w.id === id);
   if (idx !== -1) state.works[idx] = data;
+  writePublicCache();
   showToast('Case study updated.');
   render();
 }
@@ -3798,6 +3846,7 @@ async function handleDeleteWork(id) {
   }
 
   state.works = state.works.filter(w => w.id !== id);
+  writePublicCache();
   showToast('Case study deleted.');
   render();
 }
