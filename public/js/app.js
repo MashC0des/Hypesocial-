@@ -350,18 +350,82 @@ function updateThemeIcon() {
 // ==============================================================================
 // 2. SUPABASE CLIENT INITIALIZATION & LIVE DATA LOADING
 // ==============================================================================
+const PUBLIC_SUPABASE_FALLBACK = {
+  supabaseUrl: 'https://vukjgrhvdfkdnrdndwep.supabase.co',
+  supabaseAnonKey: 'sb_publishable_LPunsDlxDKNzsjXX9MFGWw_jbYgUJG_'
+};
+
+let initPromise = null;
+
+function isAuthCallbackUrl() {
+  const hash = location.hash || '';
+  const search = typeof location.search === 'string' ? location.search : '';
+  return (
+    hash.includes('access_token=') ||
+    hash.includes('refresh_token=') ||
+    hash.includes('type=recovery') ||
+    hash.includes('error_description=') ||
+    search.includes('code=') ||
+    search.includes('error_description=')
+  );
+}
+
+function readAuthErrorFromUrl() {
+  try {
+    const searchParams = new URLSearchParams((typeof location.search === 'string' ? location.search : '').replace(/^\?/, ''));
+    const hashParams = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+    return searchParams.get('error_description') || hashParams.get('error_description') || '';
+  } catch {
+    return '';
+  }
+}
+
 async function fetchSupabaseConfig() {
   if (window.HYPE_CONFIG?.supabaseUrl && window.HYPE_CONFIG?.supabaseAnonKey) {
     return window.HYPE_CONFIG;
   }
   try {
     const res = await fetch('/api/config', { cache: 'no-store' });
-    if (!res.ok) return null;
-    return await res.json();
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.supabaseUrl && json?.supabaseAnonKey && !json.supabaseUrl.includes('your-project-id')) {
+        return json;
+      }
+    }
   } catch (err) {
-    console.warn('Config endpoint unavailable:', err);
-    return null;
+    console.warn('Config endpoint unavailable, using project public config:', err);
   }
+  return PUBLIC_SUPABASE_FALLBACK;
+}
+
+function loadSupabaseSdk() {
+  if (window.supabase?.createClient) return Promise.resolve(true);
+  if (typeof document === 'undefined' || !document.createElement || !document.head) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/@supabase/supabase-js@2';
+    script.crossOrigin = 'anonymous';
+    script.onload = () => resolve(Boolean(window.supabase?.createClient));
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
+}
+
+async function ensureSupabaseReady() {
+  if (state.supabaseConfigured && state.supabase) return true;
+  if (initPromise) {
+    try {
+      await initPromise;
+    } catch {
+      // Retry below if needed
+    }
+  }
+  if (!state.supabaseConfigured || !state.supabase) {
+    await initApp();
+  }
+  return Boolean(state.supabaseConfigured && state.supabase);
 }
 
 async function syncUserProfile(sessionUser) {
@@ -390,12 +454,13 @@ async function syncUserProfile(sessionUser) {
 
   const meta = sessionUser.user_metadata || {};
   const role = profile?.role || 'user';
+  const resolvedEmail = profile?.email || sessionUser.email || '';
   state.currentUser = {
     id: sessionUser.id,
-    name: profile?.name || meta.name || meta.full_name || sessionUser.email.split('@')[0],
+    name: profile?.name || meta.name || meta.full_name || (resolvedEmail || 'user').split('@')[0],
     company: profile?.company || meta.company || '',
     businessDescription: profile?.business_description || meta.business_description || '',
-    email: profile?.email || sessionUser.email,
+    email: resolvedEmail,
     role,
     canSwitchViews: role === 'admin' && Boolean(profile?.can_switch_views)
   };
@@ -484,64 +549,84 @@ async function refreshAllData() {
 }
 
 async function initApp() {
-  const cfg = await fetchSupabaseConfig();
-  const hasKeys = Boolean(
-    cfg?.supabaseUrl &&
-    cfg?.supabaseAnonKey &&
-    !cfg.supabaseUrl.includes('your-project-id') &&
-    window.supabase?.createClient
-  );
+  try {
+    const urlAuthErr = readAuthErrorFromUrl();
+    if (urlAuthErr) {
+      state.authNotice = urlAuthErr;
+    }
 
-  if (hasKeys) {
-    state.supabase = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
-    state.supabaseConfigured = true;
-    state.supabaseUrl = cfg.supabaseUrl.replace(/\/+$/, '');
-    state.supabaseAnonKey = cfg.supabaseAnonKey;
+    const [cfg, sdkReady] = await Promise.all([fetchSupabaseConfig(), loadSupabaseSdk()]);
+    const hasKeys = Boolean(
+      cfg?.supabaseUrl &&
+      cfg?.supabaseAnonKey &&
+      !cfg.supabaseUrl.includes('your-project-id') &&
+      sdkReady &&
+      window.supabase?.createClient
+    );
 
-    try {
-      const settingsRes = await fetch(`${state.supabaseUrl}/auth/v1/settings`, {
-        headers: { apikey: state.supabaseAnonKey }
-      });
-      if (settingsRes.ok) {
-        const settingsJson = await settingsRes.json();
-        if (settingsJson?.external) {
-          state.oauthProviders.google = Boolean(settingsJson.external.google);
-        }
+    if (hasKeys) {
+      if (!state.supabase) {
+        state.supabase = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+        state.supabaseConfigured = true;
+        state.supabaseUrl = cfg.supabaseUrl.replace(/\/+$/, '');
+        state.supabaseAnonKey = cfg.supabaseAnonKey;
+
+        state.supabase.auth.onAuthStateChange(async (event, session) => {
+          if (state.authBusy) return;
+          if (session?.user) {
+            clearRateEntry('login');
+            await syncUserProfile(session.user);
+            await loadProtectedData();
+            if (event === 'SIGNED_IN' && (!location.hash || location.hash === '#/login' || isAuthCallbackUrl())) {
+              state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
+              replaceHashSilently('#/portal');
+            }
+          } else {
+            state.currentUser = null;
+            state.portalView = '';
+            state.notifOpen = false;
+            state.userBriefs = [];
+            state.allBriefs = [];
+            state.inquiries = [];
+            state.clients = [];
+          }
+          render();
+        });
       }
-    } catch (err) {
-      console.warn('Auth settings check skipped:', err);
-    }
 
-    const { data: sessionData } = await state.supabase.auth.getSession();
-    if (sessionData?.session?.user) {
-      await syncUserProfile(sessionData.session.user);
-    }
+      try {
+        const settingsRes = await fetch(`${state.supabaseUrl}/auth/v1/settings`, {
+          headers: { apikey: state.supabaseAnonKey }
+        });
+        if (settingsRes.ok) {
+          const settingsJson = await settingsRes.json();
+          if (settingsJson?.external) {
+            state.oauthProviders.google = Boolean(settingsJson.external.google);
+          }
+        }
+      } catch (err) {
+        console.warn('Auth settings check skipped:', err);
+      }
 
-    state.supabase.auth.onAuthStateChange(async (event, session) => {
-      if (state.authBusy) return;
-      if (session?.user) {
-        await syncUserProfile(session.user);
-        await loadProtectedData();
-        if (event === 'SIGNED_IN' && (!location.hash || location.hash === '#/login' || location.hash.includes('access_token='))) {
+      const { data: sessionData } = await state.supabase.auth.getSession();
+      if (sessionData?.session?.user) {
+        await syncUserProfile(sessionData.session.user);
+        if (isAuthCallbackUrl()) {
           state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
-          location.hash = '#/portal';
+          replaceHashSilently('#/portal');
         }
-      } else {
-        state.currentUser = null;
-        state.portalView = '';
-        state.userBriefs = [];
-        state.allBriefs = [];
-        state.inquiries = [];
-        state.clients = [];
+      } else if (urlAuthErr) {
+        replaceHashSilently('#/login');
       }
-      render();
-    });
 
-    await Promise.all([loadPublicData(), loadProtectedData()]);
+      await Promise.all([loadPublicData(), loadProtectedData()]);
+    }
+  } catch (err) {
+    console.warn('App initialization notice:', err);
+  } finally {
+    state.loadingData = false;
+    render();
   }
-
-  state.loadingData = false;
-  render();
 }
 
 // ==============================================================================
@@ -1851,11 +1936,12 @@ function handleNotifItemClick(btn) {
 }
 
 function render() {
+  const callbackPending = isAuthCallbackUrl();
   const { route, params } = getHashInfo();
   const validRoutes = ['home', 'services', 'about', 'contact', 'login', 'portal'];
   let viewKey = validRoutes.includes(route) ? route : 'home';
 
-  if (!validRoutes.includes(route) || !location.hash) {
+  if (!callbackPending && (!validRoutes.includes(route) || !location.hash)) {
     viewKey = 'home';
     replaceHashSilently('#/home');
   }
@@ -2039,8 +2125,9 @@ function handleServiceSelectChange(sel) {
 
 async function handleContactSubmit(e) {
   e.preventDefault();
-  if (!state.supabaseConfigured || !state.supabase) {
-    showToast('Please connect Supabase first to submit inquiries.');
+  const ready = await ensureSupabaseReady();
+  if (!ready) {
+    showToast('Unable to reach database right now. Please refresh and try again.');
     return;
   }
 
@@ -2085,8 +2172,9 @@ async function handleContactSubmit(e) {
 
 async function handleLogin(e) {
   e.preventDefault();
-  if (!state.supabaseConfigured || !state.supabase) {
-    state.authNotice = 'Supabase is not configured on this server. Add SUPABASE_URL and SUPABASE_ANON_KEY in .env (local) or Vercel Environment Variables.';
+  const ready = await ensureSupabaseReady();
+  if (!ready) {
+    state.authNotice = 'Unable to load authentication service. Please refresh the page and check your internet connection.';
     render();
     return;
   }
@@ -2113,9 +2201,13 @@ async function handleLogin(e) {
     if (error) {
       recordRateHit('login', 5, 120000, 60000);
       const lower = (error.message || '').toLowerCase();
-      state.authNotice = lower.includes('email not confirmed')
-        ? 'Your email is not confirmed yet. Click the link in your inbox, or turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email.'
-        : error.message;
+      if (lower.includes('email not confirmed')) {
+        state.authNotice = 'Your email is not confirmed yet. Click the link in your inbox, or turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email.';
+      } else if (lower.includes('invalid login credentials')) {
+        state.authNotice = 'Invalid email or password. If you originally signed up with Google, click "Continue with Google" below.';
+      } else {
+        state.authNotice = error.message;
+      }
       render();
       return;
     }
@@ -2143,8 +2235,9 @@ async function handleLogin(e) {
 
 async function handleRegister(e) {
   e.preventDefault();
-  if (!state.supabaseConfigured || !state.supabase) {
-    state.authNotice = 'Supabase is not configured on this server. Add SUPABASE_URL and SUPABASE_ANON_KEY in .env (local) or Vercel Environment Variables.';
+  const ready = await ensureSupabaseReady();
+  if (!ready) {
+    state.authNotice = 'Unable to load authentication service. Please refresh the page and check your internet connection.';
     render();
     return;
   }
@@ -2228,8 +2321,9 @@ async function handleOAuthLogin(provider) {
     render();
     return;
   }
-  if (!state.supabaseConfigured || !state.supabase) {
-    state.authNotice = 'Supabase credentials are not configured yet.';
+  const ready = await ensureSupabaseReady();
+  if (!ready) {
+    state.authNotice = 'Unable to load Google Sign In right now. Please refresh the page and try again.';
     render();
     return;
   }
@@ -2306,14 +2400,27 @@ async function handleSaveProfile(e, source = 'modal') {
   const company = $(`${prefix}-company`).value.trim();
   const business_description = $(`${prefix}-desc`).value.trim();
 
-  const { error } = await state.supabase
+  const { data: updatedProfile, error } = await state.supabase
     .from('profiles')
     .update({ name, company, business_description })
-    .eq('id', state.currentUser.id);
+    .eq('id', state.currentUser.id)
+    .select('id')
+    .maybeSingle();
 
   if (error) {
     showToast(`Could not update profile: ${error.message}`);
     return;
+  }
+
+  if (!updatedProfile) {
+    await state.supabase.from('profiles').insert([{
+      id: state.currentUser.id,
+      email: (state.currentUser.email || '').toLowerCase(),
+      name,
+      company,
+      business_description,
+      role: state.currentUser.role === 'admin' ? 'admin' : 'user'
+    }]);
   }
 
   recordRateHit('profile', 1, 10000);
@@ -2901,5 +3008,6 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   });
 }
 
-if (!location.hash) location.hash = '#/home';
-initApp();
+if (!location.hash && !isAuthCallbackUrl()) location.hash = '#/home';
+render();
+initPromise = initApp();

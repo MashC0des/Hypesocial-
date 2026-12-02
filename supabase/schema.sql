@@ -357,6 +357,17 @@ CREATE POLICY "Users can view own profile or admin all"
   ON public.profiles FOR SELECT
   USING (auth.uid() = id OR public.is_admin());
 
+DROP POLICY IF EXISTS "Users can insert own profile" ON public.profiles;
+CREATE POLICY "Users can insert own profile"
+  ON public.profiles FOR INSERT
+  WITH CHECK (
+    auth.uid() = id
+    AND (
+      role = 'user'
+      OR (role = 'admin' AND LOWER(TRIM(COALESCE(auth.jwt() ->> 'email', ''))) = 'mashcodes0@gmail.com')
+    )
+  );
+
 DROP POLICY IF EXISTS "Users can update own profile name/company" ON public.profiles;
 DROP POLICY IF EXISTS "Users can update own profile or admin all" ON public.profiles;
 CREATE POLICY "Users can update own profile or admin all"

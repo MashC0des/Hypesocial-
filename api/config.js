@@ -4,7 +4,7 @@
  * Never expose SUPABASE_SERVICE_ROLE_KEY here.
  */
 const RATE_LIMIT_WINDOW_MS = 60000;
-const RATE_LIMIT_MAX = 30;
+const RATE_LIMIT_MAX = 120;
 const rateStore = new Map();
 
 function checkRateLimit(ip) {
@@ -31,7 +31,8 @@ function checkRateLimit(ip) {
 }
 
 module.exports = function handler(req, res) {
-  const clientIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+  const fwd = req?.headers?.['x-forwarded-for'];
+  const clientIp = String(fwd || req?.socket?.remoteAddress || 'unknown').split(',')[0].trim();
   const rl = checkRateLimit(clientIp);
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Cache-Control', 'no-store, max-age=0');

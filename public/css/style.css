@@ -1237,6 +1237,12 @@ dialog::backdrop {
   }
 }
 
+@media (max-width: 768px) {
+  input, select, textarea {
+    font-size: 16px;
+  }
+}
+
 @media (max-width: 640px) {
   section {
     padding: 40px 0;
