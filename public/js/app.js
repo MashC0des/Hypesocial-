@@ -249,6 +249,7 @@ function restoreFormDrafts() {
       if (budInput && budget !== null) budInput.value = budget;
       toggleBriefPlanFields(el.value);
     }
+    syncCustomSelectUI(el);
   }
   updateServiceAmountPreview('srv');
   updateServiceDurationPreview('srv');
@@ -2765,6 +2766,171 @@ function handleNotifItemClick(btn) {
   navigatePortal(portalTarget);
 }
 
+function syncCustomSelectUI(selectEl) {
+  if (!selectEl?.closest) return;
+  const wrap = selectEl.closest('.csel-wrap');
+  if (!wrap) return;
+  const labelEl = wrap.querySelector('.csel-label');
+  const selectedOpt =
+    Array.from(selectEl.options || []).find(o => o.value === selectEl.value) ||
+    selectEl.options?.[selectEl.selectedIndex] ||
+    selectEl.options?.[0];
+  if (labelEl) {
+    labelEl.textContent = selectedOpt ? selectedOpt.textContent.trim() : '';
+  }
+  const optBtns = wrap.querySelectorAll('.csel-opt');
+  for (const btn of optBtns) {
+    const isSelected = btn.getAttribute('data-value') === String(selectEl.value);
+    btn.classList.toggle('selected', isSelected);
+    btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+  }
+}
+
+function closeAllCustomSelects(exceptWrap = null) {
+  if (typeof document === 'undefined' || !document.querySelectorAll) return;
+  for (const openWrap of document.querySelectorAll('.csel-wrap.open')) {
+    if (exceptWrap && openWrap === exceptWrap) continue;
+    openWrap.classList.remove('open', 'flip-up');
+    const trig = openWrap.querySelector('.csel-trigger');
+    if (trig) trig.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function enhanceCustomSelects(root = document) {
+  if (!root?.querySelectorAll || typeof document.createElement !== 'function') return;
+  const selects = Array.from(root.querySelectorAll('select'));
+  for (const selectEl of selects) {
+    if (selectEl.classList?.contains('csel-enhanced') || selectEl.closest?.('.csel-wrap')) {
+      syncCustomSelectUI(selectEl);
+      continue;
+    }
+
+    const parent = selectEl.parentNode;
+    if (!parent) continue;
+
+    const wrap = document.createElement('div');
+    wrap.className = selectEl.classList?.contains('brief-decision-select')
+      ? 'csel-wrap csel-compact'
+      : 'csel-wrap';
+
+    parent.insertBefore(wrap, selectEl);
+    wrap.appendChild(selectEl);
+    selectEl.classList.add('csel-enhanced', 'csel-native');
+    selectEl.tabIndex = -1;
+    selectEl.setAttribute('aria-hidden', 'true');
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'csel-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    if (selectEl.getAttribute('aria-label')) {
+      trigger.setAttribute('aria-label', selectEl.getAttribute('aria-label'));
+    }
+
+    const labelSpan = document.createElement('span');
+    labelSpan.className = 'csel-label';
+    trigger.appendChild(labelSpan);
+
+    const chevWrap = document.createElement('span');
+    chevWrap.className = 'csel-chevron';
+    chevWrap.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+    trigger.appendChild(chevWrap);
+
+    const menu = document.createElement('div');
+    menu.className = 'csel-menu';
+    menu.setAttribute('role', 'listbox');
+
+    const opts = Array.from(selectEl.options || []);
+    for (const opt of opts) {
+      const optBtn = document.createElement('button');
+      optBtn.type = 'button';
+      optBtn.className = 'csel-opt';
+      optBtn.setAttribute('role', 'option');
+      optBtn.setAttribute('data-value', opt.value);
+
+      const textSpan = document.createElement('span');
+      textSpan.textContent = opt.textContent.trim();
+      optBtn.appendChild(textSpan);
+
+      const checkSpan = document.createElement('span');
+      checkSpan.className = 'csel-check';
+      checkSpan.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+      optBtn.appendChild(checkSpan);
+
+      optBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectEl.value = opt.value;
+        syncCustomSelectUI(selectEl);
+        saveDraftField(selectEl.id, selectEl.value);
+        closeAllCustomSelects();
+        if (typeof Event === 'function') {
+          selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+        } else if (typeof selectEl.onchange === 'function') {
+          selectEl.onchange.call(selectEl, { target: selectEl });
+        }
+        trigger.focus?.();
+      });
+
+      menu.appendChild(optBtn);
+    }
+
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !wrap.classList.contains('open');
+      closeAllCustomSelects(willOpen ? wrap : null);
+      if (willOpen) {
+        wrap.classList.add('open');
+        trigger.setAttribute('aria-expanded', 'true');
+        if (typeof trigger.getBoundingClientRect === 'function' && typeof window !== 'undefined') {
+          const rect = trigger.getBoundingClientRect();
+          const spaceBelow = (window.innerHeight || 800) - rect.bottom;
+          const spaceAbove = rect.top;
+          if (spaceBelow < 220 && spaceAbove > spaceBelow) {
+            wrap.classList.add('flip-up');
+          } else {
+            wrap.classList.remove('flip-up');
+          }
+        }
+      } else {
+        wrap.classList.remove('open', 'flip-up');
+        trigger.setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    trigger.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (!wrap.classList.contains('open')) {
+          trigger.click();
+        }
+        const firstSel = menu.querySelector('.csel-opt.selected') || menu.querySelector('.csel-opt');
+        firstSel?.focus?.();
+      }
+    });
+
+    menu.addEventListener('keydown', (e) => {
+      const items = Array.from(menu.querySelectorAll('.csel-opt'));
+      const curIdx = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        items[(curIdx + 1) % items.length]?.focus?.();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        items[(curIdx - 1 + items.length) % items.length]?.focus?.();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeAllCustomSelects();
+        trigger.focus?.();
+      }
+    });
+
+    wrap.appendChild(trigger);
+    wrap.appendChild(menu);
+    syncCustomSelectUI(selectEl);
+  }
+}
+
 function recoverFromAppError() {
   state.appError = '';
   state.notifOpen = false;
@@ -2873,6 +3039,7 @@ function render() {
 
   app.innerHTML = contentHtml;
   restoreFormDrafts();
+  enhanceCustomSelects(app);
 
   const nav = $('#navbar');
   if (nav) {
@@ -3006,6 +3173,7 @@ function selectServiceForBrief(title, budget) {
     const budInput = $('#bf-budget');
     if (srvSelect) {
       srvSelect.value = title;
+      syncCustomSelectUI(srvSelect);
       toggleBriefPlanFields(srvSelect.value);
     }
     if (budInput && budget) budInput.value = budget;
@@ -3293,6 +3461,7 @@ function openEditProfileModal() {
     </form>
   `;
   modalEl.showModal();
+  enhanceCustomSelects(modalEl);
 }
 
 async function handleSaveProfile(e, source = 'modal') {
@@ -3449,6 +3618,7 @@ function openEditModal(briefId) {
     </form>
   `;
   modalEl.showModal();
+  enhanceCustomSelects(modalEl);
 }
 
 async function handleSaveEditBrief(e, id) {
@@ -3955,6 +4125,7 @@ function openEditServiceModal(serviceId) {
     </form>
   `;
   modalEl.showModal();
+  enhanceCustomSelects(modalEl);
 }
 
 async function handleSaveEditService(e, id) {
@@ -4085,6 +4256,7 @@ function openEditWorkModal(workId) {
     </form>
   `;
   modalEl.showModal();
+  enhanceCustomSelects(modalEl);
 }
 
 async function handleSaveEditWork(e, id) {
@@ -4146,6 +4318,7 @@ async function handleDeleteWork(id) {
 
 window.addEventListener('hashchange', () => {
   if (state.notifOpen) flushViewedNotifs();
+  closeAllCustomSelects();
   state.contactSubmitted = false;
   state.authNotice = '';
   state.appError = '';
@@ -4234,6 +4407,9 @@ if (typeof document !== 'undefined' && document.addEventListener) {
         return;
       }
     }
+    if (!e.target?.closest?.('.csel-wrap')) {
+      closeAllCustomSelects();
+    }
     if (!state.notifOpen) return;
     if (!e.target?.closest?.('.notif-wrap')) {
       flushViewedNotifs();
@@ -4242,10 +4418,13 @@ if (typeof document !== 'undefined' && document.addEventListener) {
     }
   }, true);
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && state.notifOpen) {
-      flushViewedNotifs();
-      state.notifOpen = false;
-      renderUserActions(location.hash === '#/portal' ? state.portalView : '');
+    if (e.key === 'Escape') {
+      closeAllCustomSelects();
+      if (state.notifOpen) {
+        flushViewedNotifs();
+        state.notifOpen = false;
+        renderUserActions(location.hash === '#/portal' ? state.portalView : '');
+      }
     }
   });
 }
