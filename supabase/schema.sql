@@ -325,6 +325,8 @@ CREATE TRIGGER before_contact_insert_guard
   BEFORE INSERT ON public.contact_messages
   FOR EACH ROW EXECUTE FUNCTION public.guard_contact_insert();
 
+DROP FUNCTION IF EXISTS public.admin_clear_user_data(UUID, BOOLEAN);
+
 CREATE OR REPLACE FUNCTION public.admin_suspend_user(
   target_user_id UUID,
   suspend BOOLEAN DEFAULT TRUE
@@ -377,6 +379,11 @@ $$;
 
 REVOKE ALL ON FUNCTION public.admin_suspend_user(UUID, BOOLEAN) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.admin_suspend_user(UUID, BOOLEAN) TO authenticated;
+REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.guard_brief_write() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.guard_profile_update() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.enforce_admin_limit() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.guard_contact_insert() FROM PUBLIC;
 
 -- Database-level length & format guards (idempotent)
 DO $$

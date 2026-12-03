@@ -56,6 +56,10 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'X-Permitted-Cross-Domain-Policies': 'none',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
   'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 };
 
@@ -135,6 +139,23 @@ const server = http.createServer((req, res) => {
   }
 
   if (isConfigPath) {
+    const reqOrigin = String(req.headers.origin || '').trim();
+    const reqHost = String(req.headers.host || '').trim().toLowerCase();
+    if (reqOrigin) {
+      let originAllowed = false;
+      try {
+        originAllowed = Boolean(reqHost && new URL(reqOrigin).host.toLowerCase() === reqHost);
+      } catch {
+        originAllowed = false;
+      }
+      if (!originAllowed) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Cross-origin access denied.' }));
+        return;
+      }
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+    }
     const liveEnv = readEnvConfig();
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',

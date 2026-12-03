@@ -314,6 +314,54 @@ const toastEl = $('#toast');
 const modalEl = $('#modal');
 const memoryRateStore = {};
 
+const IS_LOCAL_DEV = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1)$/i.test(location.hostname || '');
+
+function debugWarn(...args) {
+  if (IS_LOCAL_DEV && typeof console !== 'undefined' && console.warn) {
+    console.warn(...args);
+  }
+}
+
+function sanitizeInputText(value, maxLen = 500) {
+  return String(value ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/<\s*\/?\s*script[^>]*>/gi, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email || '').trim());
+}
+
+function getSafeUserError(err, fallback = 'Action could not be completed. Please try again.') {
+  const raw = String(err?.message || err || '').trim();
+  const lower = raw.toLowerCase();
+  if (!raw) return fallback;
+  if (lower.includes('rate limit') || lower.includes('too many inquiries')) {
+    return 'Too many attempts detected. Please wait a minute and try again.';
+  }
+  if (lower.includes('maximum limit of 4 admin')) {
+    return 'Maximum limit of 4 admin accounts reached.';
+  }
+  if (IS_LOCAL_DEV) return raw;
+  return fallback;
+}
+
+function validateUploadFile(file, {
+  maxBytes = 5 * 1024 * 1024,
+  allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf']
+} = {}) {
+  if (!file) return { ok: false, error: 'No file selected.' };
+  if (!allowedTypes.includes(file.type)) {
+    return { ok: false, error: 'Unsupported file type.' };
+  }
+  if (Number(file.size || 0) <= 0 || Number(file.size) > maxBytes) {
+    return { ok: false, error: `File must be smaller than ${Math.round(maxBytes / (1024 * 1024))} MB.` };
+  }
+  return { ok: true, error: '' };
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -553,11 +601,6 @@ function updateThemeIcon() {
 // ==============================================================================
 // 2. SUPABASE CLIENT INITIALIZATION & LIVE DATA LOADING
 // ==============================================================================
-const PUBLIC_SUPABASE_FALLBACK = {
-  supabaseUrl: 'https://vukjgrhvdfkdnrdndwep.supabase.co',
-  supabaseAnonKey: 'sb_publishable_LPunsDlxDKNzsjXX9MFGWw_jbYgUJG_'
-};
-
 let initPromise = null;
 let profileWatchChannel = null;
 let profileWatchUserId = '';
@@ -654,18 +697,18 @@ async function probeInternetConnectivity(force = false) {
   }
 
   lastConnectivityProbeTs = now;
-  const baseUrl = (state.supabaseUrl || PUBLIC_SUPABASE_FALLBACK.supabaseUrl).replace(/\/+$/, '');
-  const anonKey = state.supabaseAnonKey || PUBLIC_SUPABASE_FALLBACK.supabaseAnonKey;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+  const pingUrl = state.supabaseUrl && state.supabaseAnonKey
+    ? `${state.supabaseUrl.replace(/\/+$/, '')}/auth/v1/settings?ping=${Date.now()}`
+    : `/api/config?ping=${Date.now()}`;
+  const pingOpts = state.supabaseUrl && state.supabaseAnonKey
+    ? { headers: { apikey: state.supabaseAnonKey }, cache: 'no-store', signal: controller?.signal }
+    : { cache: 'no-store', signal: controller?.signal };
 
   connectivityProbeInFlight = (async () => {
     try {
-      const res = await fetch(`${baseUrl}/auth/v1/settings?ping=${Date.now()}`, {
-        headers: { apikey: anonKey },
-        cache: 'no-store',
-        signal: controller?.signal
-      });
+      const res = await fetch(pingUrl, pingOpts);
       if (timer) clearTimeout(timer);
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         setOfflineState(true, false);
@@ -832,7 +875,7 @@ function subscribeProfileWatch(userId) {
       )
       .subscribe();
   } catch (err) {
-    console.warn('Realtime profile watch skipped:', err);
+    debugWarn('Realtime profile watch skipped:', err);
   }
 }
 
@@ -915,9 +958,9 @@ async function fetchSupabaseConfig() {
       }
     }
   } catch (err) {
-    console.warn('Config endpoint unavailable, using project public config:', err);
+    debugWarn('Config endpoint unavailable:', err);
   }
-  return PUBLIC_SUPABASE_FALLBACK;
+  return null;
 }
 
 function loadSupabaseSdk() {
@@ -963,7 +1006,7 @@ async function syncUserProfile(sessionUser) {
     .maybeSingle();
 
   if (error) {
-    console.warn('Profile fetch error:', error.message);
+    debugWarn('Profile fetch error:', error.message);
     const fallback = await state.supabase
       .from('profiles')
       .select('id, name, company, business_description, email, role, can_switch_views')
@@ -1045,13 +1088,6 @@ function writePublicCache() {
   } catch {
     // Ignore storage quota errors
   }
-}
-
-function resolveImmediateSupabaseConfig() {
-  if (window.HYPE_CONFIG?.supabaseUrl && window.HYPE_CONFIG?.supabaseAnonKey) {
-    return window.HYPE_CONFIG;
-  }
-  return PUBLIC_SUPABASE_FALLBACK;
 }
 
 function refreshOAuthProvidersInBackground() {
@@ -1152,14 +1188,10 @@ async function initApp() {
     hydratePublicCache();
     const urlAuthErr = readAuthErrorFromUrl();
     if (urlAuthErr) {
-      state.authNotice = urlAuthErr;
+      state.authNotice = sanitizeInputText(urlAuthErr, 240);
     }
 
-    const immediateCfg = resolveImmediateSupabaseConfig();
-    const sdkReady = window.supabase?.createClient ? true : await loadSupabaseSdk();
-    const cfg = (immediateCfg?.supabaseUrl && immediateCfg?.supabaseAnonKey)
-      ? immediateCfg
-      : await fetchSupabaseConfig();
+    const [cfg, sdkReady] = await Promise.all([fetchSupabaseConfig(), loadSupabaseSdk()]);
 
     const hasKeys = Boolean(
       cfg?.supabaseUrl &&
@@ -1243,7 +1275,7 @@ async function initApp() {
       await Promise.all([loadPublicData(), sessionTask]);
     }
   } catch (err) {
-    console.warn('App initialization notice:', err);
+    debugWarn('App initialization notice:', err);
   } finally {
     state.authInitializing = false;
     state.loadingData = false;
@@ -3031,8 +3063,8 @@ function render() {
       contentHtml = Views[viewKey]();
     }
   } catch (err) {
-    console.error('Render error:', err);
-    contentHtml = Views.errorPage(err?.message || 'Unexpected view error.');
+    debugWarn('Render error:', err);
+    contentHtml = Views.errorPage(IS_LOCAL_DEV ? (err?.message || 'Unexpected view error.') : '');
   }
 
   const prevScrollY = typeof window !== 'undefined' ? (window.scrollY || 0) : 0;
@@ -3210,13 +3242,22 @@ async function handleContactSubmit(e) {
   }
 
   const payload = {
-    name: $('#ct-name').value.trim(),
-    email: $('#ct-email').value.trim().toLowerCase(),
-    phone: $('#ct-phone').value.trim(),
-    service_interest: $('#ct-service').value,
-    subject: $('#ct-subject').value.trim(),
-    message: $('#ct-message').value.trim()
+    name: sanitizeInputText($('#ct-name').value, 120),
+    email: sanitizeInputText($('#ct-email').value, 160).toLowerCase(),
+    phone: sanitizeInputText($('#ct-phone').value, 30),
+    service_interest: sanitizeInputText($('#ct-service').value, 160),
+    subject: sanitizeInputText($('#ct-subject').value, 180),
+    message: sanitizeInputText($('#ct-message').value, 3000)
   };
+
+  if (!payload.name || !isValidEmail(payload.email) || !payload.subject || !payload.message) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Send Inquiry';
+    }
+    showToast('Please enter valid contact details and a valid email address.');
+    return;
+  }
 
   const { error } = await state.supabase.from('contact_messages').insert([payload]);
 
@@ -3226,7 +3267,7 @@ async function handleContactSubmit(e) {
   }
 
   if (error) {
-    showToast(`Failed to send inquiry: ${error.message}`);
+    showToast(getSafeUserError(error, 'Failed to send inquiry. Please try again.'));
     return;
   }
 
@@ -3262,19 +3303,24 @@ async function handleLogin(e) {
 
   state.authBusy = true;
   try {
-    const email = $('#auth-email').value.trim().toLowerCase();
+    const email = sanitizeInputText($('#auth-email').value, 160).toLowerCase();
     const password = $('#auth-pass').value;
+    if (!isValidEmail(email) || !password) {
+      state.authNotice = 'Please enter a valid email address and password.';
+      render();
+      return;
+    }
 
     const { data, error } = await state.supabase.auth.signInWithPassword({ email, password });
     if (error) {
       recordRateHit('login', 5, 120000, 60000);
       const lower = (error.message || '').toLowerCase();
       if (lower.includes('email not confirmed')) {
-        state.authNotice = 'Your email is not confirmed yet. Click the link in your inbox, or turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email.';
+        state.authNotice = 'Your email is not confirmed yet. Please click the confirmation link in your inbox.';
       } else if (lower.includes('invalid login credentials')) {
         state.authNotice = 'Invalid email or password. If you originally signed up with Google, click "Continue with Google" below.';
       } else {
-        state.authNotice = error.message;
+        state.authNotice = getSafeUserError(error, 'Sign-in failed. Please verify your credentials and try again.');
       }
       render();
       return;
@@ -3293,7 +3339,7 @@ async function handleLogin(e) {
     location.hash = '#/portal';
     render();
   } catch (err) {
-    state.authNotice = err?.message || 'Unable to reach Supabase Auth. Please check your connection.';
+    state.authNotice = getSafeUserError(err, 'Unable to reach authentication service. Please check your connection.');
     render();
   } finally {
     state.authBusy = false;
@@ -3330,11 +3376,17 @@ async function handleRegister(e) {
 
   state.authBusy = true;
   try {
-    const name = $('#reg-name').value.trim();
-    const company = $('#reg-co').value.trim();
-    const businessDescription = $('#reg-biz-desc').value.trim();
-    const email = $('#reg-email').value.trim().toLowerCase();
+    const name = sanitizeInputText($('#reg-name').value, 120);
+    const company = sanitizeInputText($('#reg-co').value, 150);
+    const businessDescription = sanitizeInputText($('#reg-biz-desc').value, 600);
+    const email = sanitizeInputText($('#reg-email').value, 160).toLowerCase();
     const password = $('#reg-pass').value;
+
+    if (!name || !company || !isValidEmail(email) || String(password || '').length < 6) {
+      state.authNotice = 'Please complete all fields cleanly with a valid email and a password of at least 6 characters.';
+      render();
+      return;
+    }
 
     const { data, error } = await state.supabase.auth.signUp({
       email,
@@ -3348,8 +3400,8 @@ async function handleRegister(e) {
       recordRateHit('register', 2, 60000, 30000);
       const lower = (error.message || '').toLowerCase();
       state.authNotice = lower.includes('rate limit')
-        ? 'Email rate limit exceeded on Supabase free tier. Turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email and try again.'
-        : error.message;
+        ? 'Email verification rate limit reached. Please wait a few minutes before retrying.'
+        : getSafeUserError(error, 'Account creation failed. Please check your inputs and try again.');
       render();
       return;
     }
@@ -3376,11 +3428,11 @@ async function handleRegister(e) {
       render();
     } else {
       state.authTab = 'login';
-      state.authNotice = 'Account created! Check your email inbox to confirm your address (or turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email for instant login).';
+      state.authNotice = 'Account created! Please check your email inbox to confirm your address before signing in.';
       render();
     }
   } catch (err) {
-    state.authNotice = err?.message || 'Unable to reach Supabase Auth. Please check your connection.';
+    state.authNotice = getSafeUserError(err, 'Unable to reach authentication service. Please check your connection.');
     render();
   } finally {
     state.authBusy = false;
@@ -3422,7 +3474,7 @@ async function handleOAuthLogin(provider) {
         }
       }
     } catch (err) {
-      console.warn('OAuth precheck failed:', err);
+      debugWarn('OAuth precheck failed:', err);
     }
   }
 
@@ -3436,8 +3488,8 @@ async function handleOAuthLogin(provider) {
   if (error) {
     const msg = (error.message || '').toLowerCase();
     state.authNotice = msg.includes('not enabled') || msg.includes('unsupported provider')
-      ? `${label} login is not enabled yet in Supabase. Enable it under Supabase -> Authentication -> Providers -> ${label}.`
-      : error.message;
+      ? `${label} login is not currently enabled.`
+      : getSafeUserError(error, 'Unable to start Google Sign In right now.');
     render();
   }
 }
@@ -3476,9 +3528,14 @@ async function handleSaveProfile(e, source = 'modal') {
   }
 
   const prefix = source === 'page' ? '#page-prof' : '#prof';
-  const name = $(`${prefix}-name`).value.trim();
-  const company = $(`${prefix}-company`).value.trim();
-  const business_description = $(`${prefix}-desc`).value.trim();
+  const name = sanitizeInputText($(`${prefix}-name`).value, 120);
+  const company = sanitizeInputText($(`${prefix}-company`).value, 150);
+  const business_description = sanitizeInputText($(`${prefix}-desc`).value, 600);
+
+  if (!name || !company) {
+    showToast('Please enter your name and business name.');
+    return;
+  }
 
   const { data: updatedProfile, error } = await state.supabase
     .from('profiles')
@@ -3488,7 +3545,7 @@ async function handleSaveProfile(e, source = 'modal') {
     .maybeSingle();
 
   if (error) {
-    showToast(`Could not update profile: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not update profile. Please try again.'));
     return;
   }
 
@@ -3551,18 +3608,19 @@ async function handleCreateBrief(e) {
     return;
   }
 
-  const serviceVal = $('#bf-service').value.trim();
+  const serviceVal = sanitizeInputText($('#bf-service').value, 180);
   const isCustom = isCustomPlanValue(serviceVal);
   const matchedService = !isCustom ? state.services.find(s => s.title === serviceVal) : null;
   const budgetVal = isCustom
-    ? ($('#bf-custom-budget')?.value.trim() || '')
-    : (matchedService ? getServiceBudgetLabel(matchedService) : ($('#bf-budget')?.value.trim() || ''));
+    ? sanitizeInputText($('#bf-custom-budget')?.value, 100)
+    : (matchedService ? getServiceBudgetLabel(matchedService) : sanitizeInputText($('#bf-budget')?.value, 100));
   const delivVal = isCustom
-    ? ($('#bf-custom-desc')?.value.trim() || '')
-    : ($('#bf-deliv')?.value.trim() || '');
+    ? sanitizeInputText($('#bf-custom-desc')?.value, 3000)
+    : sanitizeInputText($('#bf-deliv')?.value, 3000);
+  const titleVal = sanitizeInputText($('#bf-title').value, 200);
 
-  if (!budgetVal || !delivVal) {
-    showToast(isCustom ? 'Please enter both expected budget and description for your custom plan.' : 'Please complete all brief fields.');
+  if (!titleVal || !budgetVal || !delivVal) {
+    showToast(isCustom ? 'Please enter campaign title, expected budget, and description for your custom plan.' : 'Please complete all brief fields.');
     return;
   }
 
@@ -3574,10 +3632,10 @@ async function handleCreateBrief(e) {
 
   const payload = {
     user_id: state.currentUser.id,
-    user_name: state.currentUser.name,
-    user_email: state.currentUser.email,
-    company: state.currentUser.company || 'Client Brand',
-    title: $('#bf-title').value.trim(),
+    user_name: sanitizeInputText(state.currentUser.name, 120),
+    user_email: sanitizeInputText(state.currentUser.email, 160),
+    company: sanitizeInputText(state.currentUser.company || 'Client Brand', 150),
+    title: titleVal,
     service: serviceVal,
     budget: budgetVal,
     deliverables: delivVal,
@@ -3586,7 +3644,7 @@ async function handleCreateBrief(e) {
 
   const { data, error } = await state.supabase.from('briefs').insert([payload]).select().single();
   if (error) {
-    showToast(`Could not submit brief: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not submit brief. Please try again.'));
     return;
   }
 
@@ -3899,7 +3957,7 @@ async function handleToggleUserActive(userId, nextActive) {
     .maybeSingle();
 
   if (error) {
-    showToast(`User suspension update failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'User suspension update failed.'));
     return;
   }
   if (!data) {
@@ -3927,12 +3985,22 @@ async function handleSaveSiteSettings(e) {
     btn.textContent = 'Saving...';
   }
 
+  const contactEmail = sanitizeInputText($('#set-email').value, 160).toLowerCase();
+  if (!isValidEmail(contactEmail)) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Save Contact Settings';
+    }
+    showToast('Please enter a valid studio email address.');
+    return;
+  }
+
   const payload = {
     id: 1,
-    contact_email: $('#set-email').value.trim().toLowerCase(),
-    contact_phone: $('#set-phone').value.trim(),
-    contact_address: $('#set-address').value.trim(),
-    contact_hours: $('#set-hours').value.trim(),
+    contact_email: contactEmail,
+    contact_phone: sanitizeInputText($('#set-phone').value, 60),
+    contact_address: sanitizeInputText($('#set-address').value, 250),
+    contact_hours: sanitizeInputText($('#set-hours').value, 160),
     instagram_url: sanitizeExternalUrl($('#set-ig').value, 'https://instagram.com'),
     facebook_url: sanitizeExternalUrl($('#set-fb').value, 'https://facebook.com'),
     whatsapp_url: sanitizeExternalUrl($('#set-wa').value, 'https://whatsapp.com'),
@@ -3963,7 +4031,7 @@ async function handleSaveSiteSettings(e) {
   }
 
   if (saveErr) {
-    showToast(`Could not save contact settings: ${saveErr.message}`);
+    showToast(getSafeUserError(saveErr, 'Could not save contact settings. Please try again.'));
     return;
   }
 
@@ -4053,24 +4121,24 @@ async function handleCreateService(e) {
   const durUnit = $('#srv-dur-unit')?.value || 'Monthly';
   const formattedDuration = formatServiceDuration(durCount, durUnit);
 
-  const rawFeatures = $('#srv-features').value.trim();
+  const rawFeatures = sanitizeInputText($('#srv-features').value, 800);
   const features = rawFeatures
-    ? rawFeatures.split(',').map(f => f.trim()).filter(Boolean)
+    ? rawFeatures.split(',').map(f => sanitizeInputText(f, 120)).filter(Boolean)
     : [];
 
   const payload = {
-    title: $('#srv-title').value.trim(),
+    title: sanitizeInputText($('#srv-title').value, 160),
     price_inr: currency === '₹' ? formattedPrice : '',
     price_usd: currency === '$' ? formattedPrice : '',
     duration: formattedDuration,
-    description: $('#srv-desc').value.trim(),
+    description: sanitizeInputText($('#srv-desc').value, 1500),
     features,
     sort_order: state.services.length + 1
   };
 
   const { data, error } = await state.supabase.from('services').insert([payload]).select().single();
   if (error) {
-    showToast(`Failed to add service: ${error.message}`);
+    showToast(getSafeUserError(error, 'Failed to add service. Please try again.'));
     return;
   }
 
@@ -4144,17 +4212,17 @@ async function handleSaveEditService(e, id) {
   const durUnit = $('#edit-srv-dur-unit')?.value || 'Monthly';
   const formattedDuration = formatServiceDuration(durCount, durUnit);
 
-  const rawFeatures = $('#edit-srv-features').value.trim();
+  const rawFeatures = sanitizeInputText($('#edit-srv-features').value, 800);
   const features = rawFeatures
-    ? rawFeatures.split(',').map(f => f.trim()).filter(Boolean)
+    ? rawFeatures.split(',').map(f => sanitizeInputText(f, 120)).filter(Boolean)
     : [];
 
   const updates = {
-    title: $('#edit-srv-title').value.trim(),
+    title: sanitizeInputText($('#edit-srv-title').value, 160),
     price_inr: currency === '₹' ? formattedPrice : '',
     price_usd: currency === '$' ? formattedPrice : '',
     duration: formattedDuration,
-    description: $('#edit-srv-desc').value.trim(),
+    description: sanitizeInputText($('#edit-srv-desc').value, 1500),
     features
   };
 
@@ -4166,7 +4234,7 @@ async function handleSaveEditService(e, id) {
     .single();
 
   if (error) {
-    showToast(`Update failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not update service.'));
     return;
   }
 
@@ -4207,18 +4275,18 @@ async function handleCreateWork(e) {
   if (!requireAdminSession()) return;
 
   const payload = {
-    title: $('#wrk-title').value.trim(),
-    client: $('#wrk-client').value.trim(),
-    region: $('#wrk-region').value.trim(),
-    category: $('#wrk-cat').value.trim(),
-    year: $('#wrk-year').value.trim(),
-    description: $('#wrk-desc').value.trim(),
+    title: sanitizeInputText($('#wrk-title').value, 180),
+    client: sanitizeInputText($('#wrk-client').value, 180),
+    region: sanitizeInputText($('#wrk-region').value, 100),
+    category: sanitizeInputText($('#wrk-cat').value, 100),
+    year: sanitizeInputText($('#wrk-year').value, 20),
+    description: sanitizeInputText($('#wrk-desc').value, 1500),
     sort_order: state.works.length + 1
   };
 
   const { data, error } = await state.supabase.from('works').insert([payload]).select().single();
   if (error) {
-    showToast(`Failed to add case study: ${error.message}`);
+    showToast(getSafeUserError(error, 'Failed to add case study.'));
     return;
   }
 
@@ -4264,12 +4332,12 @@ async function handleSaveEditWork(e, id) {
   if (!requireAdminSession()) return;
 
   const updates = {
-    title: $('#edit-wrk-title').value.trim(),
-    client: $('#edit-wrk-client').value.trim(),
-    region: $('#edit-wrk-region').value.trim(),
-    category: $('#edit-wrk-cat').value.trim(),
-    year: $('#edit-wrk-year').value.trim(),
-    description: $('#edit-wrk-desc').value.trim()
+    title: sanitizeInputText($('#edit-wrk-title').value, 180),
+    client: sanitizeInputText($('#edit-wrk-client').value, 180),
+    region: sanitizeInputText($('#edit-wrk-region').value, 100),
+    category: sanitizeInputText($('#edit-wrk-cat').value, 100),
+    year: sanitizeInputText($('#edit-wrk-year').value, 20),
+    description: sanitizeInputText($('#edit-wrk-desc').value, 1500)
   };
 
   const { data, error } = await state.supabase
@@ -4280,7 +4348,7 @@ async function handleSaveEditWork(e, id) {
     .single();
 
   if (error) {
-    showToast(`Update failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not update case study.'));
     return;
   }
 
