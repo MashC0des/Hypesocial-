@@ -180,7 +180,8 @@ header {
   white-space: nowrap;
 }
 
-.header-logo {
+.header-logo,
+.brand-logo {
   height: 44px;
   width: auto;
   max-width: 160px;
