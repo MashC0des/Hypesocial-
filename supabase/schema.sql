@@ -195,7 +195,9 @@ BEGIN
     LIMIT 1;
 
     IF FOUND THEN
-      IF NULLIF(TRIM(matched_usd), '') IS NOT NULL
+      IF NULLIF(TRIM(matched_inr), '') IS NULL THEN
+        NEW.budget := TRIM(COALESCE(matched_usd, ''));
+      ELSIF NULLIF(TRIM(matched_usd), '') IS NOT NULL
          AND TRIM(matched_usd) <> TRIM(matched_inr)
          AND LOWER(matched_usd) NOT LIKE '%custom%' THEN
         NEW.budget := TRIM(matched_inr) || ' / ' || TRIM(matched_usd);
@@ -323,9 +325,9 @@ CREATE TRIGGER before_contact_insert_guard
   BEFORE INSERT ON public.contact_messages
   FOR EACH ROW EXECUTE FUNCTION public.guard_contact_insert();
 
-CREATE OR REPLACE FUNCTION public.admin_clear_user_data(
+CREATE OR REPLACE FUNCTION public.admin_suspend_user(
   target_user_id UUID,
-  remove_profile BOOLEAN DEFAULT FALSE
+  suspend BOOLEAN DEFAULT TRUE
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -334,15 +336,13 @@ SET search_path = public
 AS $$
 DECLARE
   target_email TEXT;
-  cleared_briefs INT := 0;
-  cleared_inquiries INT := 0;
 BEGIN
   IF NOT public.is_admin() THEN
     RAISE EXCEPTION 'Admin privileges required.';
   END IF;
 
-  IF target_user_id IS NULL OR target_user_id = auth.uid() THEN
-    RAISE EXCEPTION 'Cannot revoke or remove your own active account.';
+  IF target_user_id IS NULL OR (target_user_id = auth.uid() AND suspend) THEN
+    RAISE EXCEPTION 'Cannot suspend your own active account.';
   END IF;
 
   SELECT LOWER(TRIM(email))
@@ -351,47 +351,32 @@ BEGIN
   WHERE id = target_user_id;
 
   IF NOT FOUND THEN
-    RETURN jsonb_build_object(
-      'ok', FALSE,
-      'cleared_briefs', 0,
-      'cleared_inquiries', 0,
-      'removed_profile', FALSE
-    );
+    RETURN jsonb_build_object('ok', FALSE, 'suspended', suspend);
   END IF;
 
-  DELETE FROM public.briefs
-  WHERE user_id = target_user_id
-     OR (target_email IS NOT NULL AND target_email <> '' AND LOWER(TRIM(user_email)) = target_email);
-  GET DIAGNOSTICS cleared_briefs = ROW_COUNT;
-
-  IF target_email IS NOT NULL AND target_email <> '' THEN
-    DELETE FROM public.contact_messages
-    WHERE LOWER(TRIM(email)) = target_email;
-    GET DIAGNOSTICS cleared_inquiries = ROW_COUNT;
-  END IF;
-
-  IF remove_profile THEN
-    DELETE FROM public.profiles
-    WHERE id = target_user_id;
-  ELSE
+  -- Suspend or unsuspend account status without deleting user briefs/inquiries from DB
+  IF suspend THEN
     UPDATE public.profiles
     SET is_active = FALSE,
         role = 'user',
         can_switch_views = FALSE
     WHERE id = target_user_id;
+  ELSE
+    UPDATE public.profiles
+    SET is_active = TRUE
+    WHERE id = target_user_id;
   END IF;
 
   RETURN jsonb_build_object(
     'ok', TRUE,
-    'cleared_briefs', cleared_briefs,
-    'cleared_inquiries', cleared_inquiries,
-    'removed_profile', remove_profile
+    'email', COALESCE(target_email, ''),
+    'suspended', suspend
   );
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.admin_clear_user_data(UUID, BOOLEAN) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.admin_clear_user_data(UUID, BOOLEAN) TO authenticated;
+REVOKE ALL ON FUNCTION public.admin_suspend_user(UUID, BOOLEAN) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_suspend_user(UUID, BOOLEAN) TO authenticated;
 
 -- Database-level length & format guards (idempotent)
 DO $$

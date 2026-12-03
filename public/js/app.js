@@ -192,7 +192,7 @@ const DRAFT_FIELDS = new Set([
   'bf-title', 'bf-service', 'bf-custom-budget', 'bf-custom-desc', 'bf-deliv',
   'reg-name', 'reg-co', 'reg-biz-desc', 'reg-email', 'auth-email',
   'page-prof-name', 'page-prof-company', 'page-prof-desc',
-  'srv-title', 'srv-inr', 'srv-usd', 'srv-dur', 'srv-desc', 'srv-features',
+  'srv-title', 'srv-currency', 'srv-amount', 'srv-dur', 'srv-desc', 'srv-features',
   'wrk-title', 'wrk-client', 'wrk-region', 'wrk-cat', 'wrk-year', 'wrk-desc',
   'set-email', 'set-phone', 'set-address', 'set-hours', 'set-ig', 'set-fb', 'set-wa'
 ]);
@@ -249,6 +249,7 @@ function restoreFormDrafts() {
       toggleBriefPlanFields(el.value);
     }
   }
+  updateServiceAmountPreview('srv');
 }
 
 function saveSessionNavState() {
@@ -296,6 +297,7 @@ const state = {
   portalView: '',
   notifOpen: false,
   adminTab: 'briefs',
+  editingBriefStatusId: null,
   authTab: 'login',
   authNotice: '',
   authBusy: false,
@@ -396,6 +398,113 @@ function showToast(msg) {
       if (!toastEl.classList.contains('show')) toastEl.hidden = true;
     }, 350);
   }, 2800);
+}
+
+let activeModalResolver = null;
+
+function resolveActiveModal(result) {
+  const resolve = activeModalResolver;
+  activeModalResolver = null;
+  if (modalEl?.open) modalEl.close();
+  if (typeof resolve === 'function') {
+    resolve(Boolean(result));
+  }
+}
+
+function showCustomConfirm({
+  badge = 'Confirmation',
+  title = 'Confirm Action',
+  message = '',
+  confirmText = 'Confirm',
+  cancelText = 'Cancel',
+  danger = false
+} = {}) {
+  if (!modalEl) return Promise.resolve(false);
+  if (typeof activeModalResolver === 'function') {
+    activeModalResolver(false);
+    activeModalResolver = null;
+  }
+
+  return new Promise((resolve) => {
+    activeModalResolver = resolve;
+    modalEl.innerHTML = `
+      <span class="modal-badge">${escapeHtml(badge)}</span>
+      <h3 class="modal-title">${escapeHtml(title)}</h3>
+      <p class="modal-msg">${escapeHtml(message)}</p>
+      <div class="modal-actions">
+        <button type="button" class="btn w" id="custom-modal-cancel">${escapeHtml(cancelText)}</button>
+        <button type="button" class="btn ${danger ? 'danger' : 'c'}" id="custom-modal-confirm">${escapeHtml(confirmText)}</button>
+      </div>
+    `;
+
+    const cancelBtn = $('#custom-modal-cancel');
+    const confirmBtn = $('#custom-modal-confirm');
+    if (cancelBtn) cancelBtn.onclick = () => resolveActiveModal(false);
+    if (confirmBtn) confirmBtn.onclick = () => resolveActiveModal(true);
+
+    if (typeof modalEl.addEventListener === 'function') {
+      const onClose = () => {
+        if (typeof activeModalResolver === 'function') {
+          const r = activeModalResolver;
+          activeModalResolver = null;
+          r(false);
+        }
+      };
+      modalEl.addEventListener('close', onClose, { once: true });
+    }
+
+    if (typeof modalEl.showModal === 'function') {
+      modalEl.showModal();
+    } else {
+      modalEl.open = true;
+    }
+  });
+}
+
+function showCustomNotice({
+  badge = 'Notice',
+  title = 'Attention Required',
+  message = '',
+  buttonText = 'OK'
+} = {}) {
+  if (!modalEl) {
+    showToast(message || title);
+    return Promise.resolve(true);
+  }
+  if (typeof activeModalResolver === 'function') {
+    activeModalResolver(false);
+    activeModalResolver = null;
+  }
+
+  return new Promise((resolve) => {
+    activeModalResolver = resolve;
+    modalEl.innerHTML = `
+      <span class="modal-badge">${escapeHtml(badge)}</span>
+      <h3 class="modal-title">${escapeHtml(title)}</h3>
+      <p class="modal-msg">${escapeHtml(message)}</p>
+      <div class="modal-actions">
+        <button type="button" class="btn c" id="custom-modal-ok">${escapeHtml(buttonText)}</button>
+      </div>
+    `;
+    const okBtn = $('#custom-modal-ok');
+    if (okBtn) okBtn.onclick = () => resolveActiveModal(true);
+
+    if (typeof modalEl.addEventListener === 'function') {
+      modalEl.addEventListener('close', () => {
+        if (typeof activeModalResolver === 'function') {
+          const r = activeModalResolver;
+          activeModalResolver = null;
+          r(true);
+        }
+      }, { once: true });
+    }
+
+    if (typeof modalEl.showModal === 'function') {
+      modalEl.showModal();
+    } else {
+      modalEl.open = true;
+    }
+  });
 }
 
 // ==============================================================================
@@ -648,7 +757,7 @@ function unsubscribeProfileWatch() {
   profileWatchUserId = '';
 }
 
-async function forceRevokedSignOut(reason = 'Your account access has been revoked by an administrator.') {
+async function forceRevokedSignOut(reason = 'Your account has been suspended by an administrator.') {
   if (revokingInProgress) return;
   revokingInProgress = true;
   try {
@@ -680,7 +789,7 @@ async function forceRevokedSignOut(reason = 'Your account access has been revoke
     if (location.hash !== '#/login') {
       replaceHashSilently('#/login');
     }
-    showToast('Account access revoked. Signed out of this device.');
+    showToast('Account suspended. Signed out of this device.');
     render();
   } finally {
     revokingInProgress = false;
@@ -702,7 +811,7 @@ function subscribeProfileWatch(userId) {
         async (payload) => {
           if (!state.currentUser || state.currentUser.id !== userId) return;
           if (payload?.eventType === 'DELETE' || payload?.new?.is_active === false) {
-            await forceRevokedSignOut('Your account access has been revoked by an administrator.');
+            await forceRevokedSignOut('Your account has been suspended by an administrator.');
             return;
           }
           if (payload?.new) {
@@ -743,7 +852,7 @@ async function verifySessionActive(force = false) {
         .maybeSingle();
 
       if (!error && (!data || data.is_active === false)) {
-        await forceRevokedSignOut('Your account access has been revoked by an administrator.');
+        await forceRevokedSignOut('Your account has been suspended by an administrator.');
         return;
       }
 
@@ -874,8 +983,8 @@ async function syncUserProfile(sessionUser) {
   if ((!error && !profile) || (profile && profile.is_active === false)) {
     await forceRevokedSignOut(
       !profile
-        ? 'Your account access was removed or is no longer active.'
-        : 'Your account access has been revoked by an administrator.'
+        ? 'Your account access was suspended or is no longer active.'
+        : 'Your account has been suspended by an administrator.'
     );
     return;
   }
@@ -1156,17 +1265,66 @@ function getHashInfo() {
   return { route: route || 'home', params };
 }
 
+function formatServiceAmount(symbol, rawAmount) {
+  const cleanSymbol = symbol === '$' ? '$' : '₹';
+  const suffix = cleanSymbol === '$' ? '/usd' : '/rupees';
+  const stripped = String(rawAmount || '')
+    .trim()
+    .replace(/^[₹$]\s*/, '')
+    .replace(/\/(rupees|usd|inr|month|project)\s*$/i, '')
+    .trim();
+
+  if (!stripped) return '';
+  const compactNum = stripped.replace(/,/g, '');
+  let displayNum = stripped;
+  if (/^\d+(\.\d+)?$/.test(compactNum)) {
+    const parsed = Number(compactNum);
+    if (Number.isFinite(parsed)) {
+      displayNum = parsed.toLocaleString(cleanSymbol === '$' ? 'en-US' : 'en-IN');
+    }
+  }
+  return `${cleanSymbol}${displayNum}${suffix}`;
+}
+
+function parseServiceAmount(service) {
+  const inr = String(service?.price_inr || '').trim();
+  const usd = String(service?.price_usd || '').trim();
+  const useUsd = (!inr && Boolean(usd)) || inr.startsWith('$') || /\/usd$/i.test(inr) || (/\/usd$/i.test(usd) && !inr);
+  const symbol = useUsd ? '$' : '₹';
+  const sourceText = useUsd ? (usd || inr) : (inr || usd);
+  const amount = sourceText
+    .replace(/^[₹$]\s*/, '')
+    .replace(/\/(rupees|usd|inr|month|project)\s*$/i, '')
+    .trim();
+  return { symbol, amount };
+}
+
+function getServiceDisplayPrice(service) {
+  if (!service) return '';
+  const inr = String(service.price_inr || '').trim();
+  const usd = String(service.price_usd || '').trim();
+  if (inr && usd && inr !== usd && !usd.toLowerCase().includes('custom')) {
+    return `${inr} / ${usd}`;
+  }
+  return inr || usd;
+}
+
 function hasUsdPricing() {
-  return state.services.some(s => s.price_usd && s.price_usd !== s.price_inr && !s.price_usd.toLowerCase().includes('custom'));
+  return state.services.some(s => {
+    const inr = String(s.price_inr || '').trim();
+    const usd = String(s.price_usd || '').trim();
+    return Boolean(inr) && Boolean(usd) && usd !== inr && !usd.toLowerCase().includes('custom');
+  });
 }
 
 function renderPriceHtml(service) {
-  const inr = escapeHtml(service.price_inr || '');
-  const usd = escapeHtml(service.price_usd || '');
-  const showUsd = Boolean(usd) && usd !== inr && !usd.toLowerCase().includes('custom');
+  const inr = escapeHtml(String(service?.price_inr || '').trim());
+  const usd = escapeHtml(String(service?.price_usd || '').trim());
+  const singlePrice = inr || usd;
+  const showDual = Boolean(inr) && Boolean(usd) && usd !== inr && !usd.toLowerCase().includes('custom');
 
-  if (!showUsd) {
-    return `<div class="price-row"><span class="price-inr" style="font-size:30px;">${inr}</span></div>`;
+  if (!showDual) {
+    return `<div class="price-row"><span class="price-inr" style="font-size:30px;">${singlePrice}</span></div>`;
   }
   if (state.currencyMode === 'inr') {
     return `<div class="price-row"><span class="price-inr">${inr}</span><span class="price-usd">INR</span></div>`;
@@ -1183,11 +1341,7 @@ function renderPriceHtml(service) {
 }
 
 function getServiceBudgetLabel(service) {
-  if (!service) return '';
-  if (!service.price_usd || service.price_inr === service.price_usd || service.price_usd.toLowerCase().includes('custom')) {
-    return service.price_inr;
-  }
-  return `${service.price_inr} / ${service.price_usd}`;
+  return getServiceDisplayPrice(service);
 }
 
 // ==============================================================================
@@ -1961,52 +2115,46 @@ const Views = {
       const isActive = c.is_active !== false;
       return `
         <div class="brief-card">
-          <div class="brief-top">
-            <div>
-              <h3 style="margin:0 0 4px;">${escapeHtml(c.company || c.name)}</h3>
-              <small>Contact: <b>${escapeHtml(c.name)}</b> &middot; ${escapeHtml(c.email)} ${isSelf ? '&middot; <b>(You)</b>' : ''}</small>
-            </div>
-            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-              <span class="status-pill ${isAccountAdmin ? 'Approved' : 'Submitted'}">${isAccountAdmin ? 'Admin' : 'Client'}</span>
-              ${isAccountAdmin ? `<span class="tag">${hasSwitch ? 'Client Switch ON' : 'Admin-Only'}</span>` : ''}
-              ${!isActive ? '<span class="status-pill Rejected">Revoked</span>' : ''}
-              <span class="tag">${escapeHtml(new Date(c.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))}</span>
-            </div>
-          </div>
-          <p style="font-size:14px; margin:8px 0 0;">
-            <b>Business Description:</b> ${c.business_description ? escapeHtml(c.business_description) : '<span style="opacity:0.6;">No description provided yet.</span>'}
-          </p>
-          <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;">
-            ${isAccountAdmin ? `
-              <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="${hasSwitch ? '0' : '1'}" onclick="handleUpdateUserAccessFromBtn(this)">
-                ${hasSwitch ? 'Disable Client Switch' : 'Enable Client Switch'}
-              </button>
-              ${!isSelf ? `
-                <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="user" data-switch="0" onclick="handleUpdateUserAccessFromBtn(this)">
-                  Revoke Admin
-                </button>
-                <button class="btn sm ${isActive ? 'danger' : 'c'}" data-user-id="${escapeHtml(c.id)}" data-active="${isActive ? '0' : '1'}" onclick="handleToggleUserActiveFromBtn(this)">
-                  ${isActive ? 'Revoke User Access' : 'Restore Access'}
-                </button>
-                <button class="btn sm danger" data-user-id="${escapeHtml(c.id)}" data-email="${escapeHtml(c.email)}" onclick="handleDeleteUserFromBtn(this)">
-                  Remove User
-                </button>
-              ` : ''}
-            ` : `
-              <button class="btn sm c" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="0" ${adminLimitReached || !isActive ? 'disabled title="Available for active accounts within 4-admin cap"' : ''} onclick="handleUpdateUserAccessFromBtn(this)">
-                Make Admin (Admin-Only)
-              </button>
-              <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="1" ${adminLimitReached || !isActive ? 'disabled title="Available for active accounts within 4-admin cap"' : ''} onclick="handleUpdateUserAccessFromBtn(this)">
-                Make Admin + Client Switch
-              </button>
-              <button class="btn sm ${isActive ? 'danger' : 'c'}" data-user-id="${escapeHtml(c.id)}" data-active="${isActive ? '0' : '1'}" onclick="handleToggleUserActiveFromBtn(this)">
-                ${isActive ? 'Revoke User Access' : 'Restore Access'}
-              </button>
-              <button class="btn sm danger" data-user-id="${escapeHtml(c.id)}" data-email="${escapeHtml(c.email)}" onclick="handleDeleteUserFromBtn(this)">
-                Remove User
-              </button>
-            `}
-          </div>
+              <div class="brief-top">
+                <div>
+                  <h3 style="margin:0 0 4px;">${escapeHtml(c.company || c.name)}</h3>
+                  <small>Contact: <b>${escapeHtml(c.name)}</b> &middot; ${escapeHtml(c.email)} ${isSelf ? '&middot; <b>(You)</b>' : ''}</small>
+                </div>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                  <span class="status-pill ${isAccountAdmin ? 'Approved' : 'Submitted'}">${isAccountAdmin ? 'Admin' : 'Client'}</span>
+                  ${isAccountAdmin ? `<span class="tag">${hasSwitch ? 'Client Switch ON' : 'Admin-Only'}</span>` : ''}
+                  ${!isActive ? '<span class="status-pill Rejected">Suspended</span>' : ''}
+                  <span class="tag">${escapeHtml(new Date(c.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))}</span>
+                </div>
+              </div>
+              <p style="font-size:14px; margin:8px 0 0;">
+                <b>Business Description:</b> ${c.business_description ? escapeHtml(c.business_description) : '<span style="opacity:0.6;">No description provided yet.</span>'}
+              </p>
+              <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;">
+                ${isAccountAdmin ? `
+                  <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="${hasSwitch ? '0' : '1'}" onclick="handleUpdateUserAccessFromBtn(this)">
+                    ${hasSwitch ? 'Disable Client Switch' : 'Enable Client Switch'}
+                  </button>
+                  ${!isSelf ? `
+                    <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="user" data-switch="0" onclick="handleUpdateUserAccessFromBtn(this)">
+                      Remove Admin Role
+                    </button>
+                    <button class="btn sm ${isActive ? 'danger' : 'c'}" data-user-id="${escapeHtml(c.id)}" data-active="${isActive ? '0' : '1'}" onclick="handleToggleUserActiveFromBtn(this)">
+                      ${isActive ? 'Suspend User' : 'Unsuspend User'}
+                    </button>
+                  ` : ''}
+                ` : `
+                  <button class="btn sm c" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="0" ${adminLimitReached || !isActive ? 'disabled title="Available for active accounts within 4-admin cap"' : ''} onclick="handleUpdateUserAccessFromBtn(this)">
+                    Make Admin (Admin-Only)
+                  </button>
+                  <button class="btn sm w" data-user-id="${escapeHtml(c.id)}" data-role="admin" data-switch="1" ${adminLimitReached || !isActive ? 'disabled title="Available for active accounts within 4-admin cap"' : ''} onclick="handleUpdateUserAccessFromBtn(this)">
+                    Make Admin + Client Switch
+                  </button>
+                  <button class="btn sm ${isActive ? 'danger' : 'c'}" data-user-id="${escapeHtml(c.id)}" data-active="${isActive ? '0' : '1'}" onclick="handleToggleUserActiveFromBtn(this)">
+                    ${isActive ? 'Suspend User' : 'Unsuspend User'}
+                  </button>
+                `}
+              </div>
         </div>
       `;
     };
@@ -2026,14 +2174,33 @@ const Views = {
   adminBriefs: () => `
     <div>
       <h2>Review Client Briefs</h2>
-      ${state.allBriefs.length ? state.allBriefs.map(b => `
+      ${state.allBriefs.length ? state.allBriefs.map(b => {
+        const status = b.status || 'Submitted';
+        const isFinalized = status === 'Approved' || status === 'Rejected';
+        const isEditingDecision = Number(state.editingBriefStatusId) === Number(b.id);
+        return `
         <div class="brief-card">
           <div class="brief-top">
             <div>
               <h3 style="margin:0 0 4px;">${escapeHtml(b.title)}</h3>
-              <small>Client: <b>${escapeHtml(b.user_name)}</b> (${escapeHtml(b.company)}) &middot; Email: ${escapeHtml(b.user_email)} &middot; Ref: <b>#${escapeHtml(b.id)}</b> &middot; ${escapeHtml(b.date_formatted || '')}</small>
+              <span class="tag">Ref #${escapeHtml(b.id)}${b.date_formatted ? ` &middot; ${escapeHtml(b.date_formatted)}` : ''}</span>
             </div>
-            <span class="status-pill ${escapeHtml((b.status || 'Submitted').replace(/\s+/g, '-'))}">${escapeHtml(b.status)}</span>
+            <span class="status-pill ${escapeHtml(status.replace(/\s+/g, '-'))}">${escapeHtml(status)}</span>
+          </div>
+
+          <div class="brief-client-box">
+            <div class="brief-client-field">
+              <small>Client Name</small>
+              <strong>${escapeHtml(b.user_name || 'N/A')}</strong>
+            </div>
+            <div class="brief-client-field">
+              <small>Company / Brand</small>
+              <strong>${escapeHtml(b.company || 'N/A')}</strong>
+            </div>
+            <div class="brief-client-field">
+              <small>Client Email</small>
+              <a href="mailto:${escapeHtml(b.user_email || '')}">${escapeHtml(b.user_email || 'N/A')}</a>
+            </div>
           </div>
 
           <div class="brief-specs">
@@ -2047,17 +2214,31 @@ const Views = {
             <label style="margin-top:0;">Director Feedback Note to Client:</label>
             <input id="note-${Number(b.id)}" value="${escapeHtml(b.admin_note || '')}" placeholder="Write feedback note for client...">
 
-            <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
-              <button class="btn sm c" onclick="handleAdminStatus(${Number(b.id)}, 'Approved')">Approve Brief</button>
-              <button class="btn sm w" onclick="handleAdminStatus(${Number(b.id)}, 'In Progress')">Set In Progress</button>
-              <button class="btn sm w" onclick="handleAdminStatus(${Number(b.id)}, 'Submitted')">Set Submitted</button>
-              <button class="btn sm w" onclick="handleAdminStatus(${Number(b.id)}, 'Rejected')">Reject Brief</button>
+            <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; align-items:center;">
+              ${!isFinalized ? `
+                <button class="btn sm c" onclick="handleAdminStatus(${Number(b.id)}, 'Approved')">Approve Brief</button>
+                <button class="btn sm w" onclick="handleAdminStatus(${Number(b.id)}, 'In Progress')">Set In Progress</button>
+                <button class="btn sm w" onclick="handleAdminStatus(${Number(b.id)}, 'Submitted')">Set Submitted</button>
+                <button class="btn sm w" onclick="handleAdminStatus(${Number(b.id)}, 'Rejected')">Reject Brief</button>
+              ` : isEditingDecision ? `
+                <div class="brief-decision-edit-bar">
+                  <select id="decision-select-${Number(b.id)}" class="brief-decision-select" aria-label="Change brief decision">
+                    <option value="Approved" ${status === 'Approved' ? 'selected' : ''}>Approved</option>
+                    <option value="Rejected" ${status === 'Rejected' ? 'selected' : ''}>Rejected</option>
+                  </select>
+                  <button type="button" class="btn sm c" onclick="handleApplyBriefDecision(${Number(b.id)})">Save Decision</button>
+                  <button type="button" class="btn sm w" onclick="toggleEditBriefDecision(null)">Cancel</button>
+                </div>
+              ` : `
+                <button type="button" class="btn sm w" onclick="toggleEditBriefDecision(${Number(b.id)})">Edit Decision</button>
+              `}
               <button class="btn sm w" onclick="handleAdminSaveNote(${Number(b.id)})">Save Note Only</button>
               <button class="btn sm danger" onclick="handleAdminDeleteBrief(${Number(b.id)})">Delete Brief</button>
             </div>
           </div>
         </div>
-      `).join('') : '<div class="glass-panel"><p style="margin:0;">No client briefs submitted yet.</p></div>'}
+      `;
+      }).join('') : '<div class="glass-panel"><p style="margin:0;">No client briefs submitted yet.</p></div>'}
     </div>
   `,
 
@@ -2100,12 +2281,17 @@ const Views = {
           <form onsubmit="handleCreateService(event)">
             <label>Service Title</label>
             <input id="srv-title" required placeholder="Service package name">
-            <label>Price in INR (&#8377;)</label>
-            <input id="srv-inr" required placeholder="e.g. ₹7,500/month">
-            <label>Price in USD ($, optional)</label>
-            <input id="srv-usd" placeholder="e.g. $120/month">
+            <label>Currency Symbol &amp; Amount</label>
+            <div class="currency-amount-row">
+              <select id="srv-currency" aria-label="Currency symbol" onchange="updateServiceAmountPreview('srv')">
+                <option value="₹">&#8377; Rupees (/rupees)</option>
+                <option value="$">$ USD (/usd)</option>
+              </select>
+              <input id="srv-amount" required placeholder="e.g. 7500" oninput="updateServiceAmountPreview('srv')">
+            </div>
+            <div id="srv-amount-preview" class="currency-preview-note">Preview: Auto-suffixes /rupees or /usd</div>
             <label>Estimated Duration</label>
-            <input id="srv-dur" required placeholder="e.g. 3 Weeks">
+            <input id="srv-dur" required placeholder="e.g. 3 Weeks or Monthly">
             <label>Description</label>
             <textarea id="srv-desc" rows="2" required placeholder="Describe what is included"></textarea>
             <label>Key Features (comma-separated, optional)</label>
@@ -2120,7 +2306,7 @@ const Views = {
             ${state.services.length ? state.services.map(s => `
               <div class="service-list-item">
                 <div>
-                  <b>${escapeHtml(s.title)}</b> &mdash; <small style="color:var(--red); font-weight:700;">${escapeHtml(s.price_inr)}</small>${s.price_usd ? ` <small>(${escapeHtml(s.price_usd)})</small>` : ''}
+                  <b>${escapeHtml(s.title)}</b> &mdash; <small style="color:var(--red); font-weight:700;">${escapeHtml(getServiceDisplayPrice(s))}</small>
                 </div>
                 <div style="display:flex; gap:8px;">
                   <button class="btn sm w" onclick="openEditServiceModal(${Number(s.id)})">Edit</button>
@@ -2423,24 +2609,40 @@ function getUserNotifications() {
     }
   }
 
-  return items;
+  return items.filter(item => !seen.has(item.sig));
+}
+
+let openedNotifSigs = [];
+
+function flushViewedNotifs() {
+  if (!openedNotifSigs.length) return;
+  const seen = getSeenNotifSet();
+  for (const sig of openedNotifSigs) {
+    if (sig) seen.add(sig);
+  }
+  saveSeenNotifSet(seen);
+  openedNotifSigs = [];
 }
 
 function renderUserActions(activePortalTab = '') {
   const userBox = $('#user-status');
   if (!userBox) return;
   if (!state.currentUser) {
+    openedNotifSigs = [];
     userBox.innerHTML = '<a class="btn sm c" href="#/login">Sign In</a>';
     return;
   }
 
   const notifs = getUserNotifications();
-  const unreadCount = notifs.filter(n => n.unread).length;
+  const unreadCount = notifs.length;
   const badgeText = unreadCount > 9 ? '9+' : String(unreadCount);
+  if (state.notifOpen && notifs.length) {
+    openedNotifSigs = notifs.map(n => n.sig);
+  }
 
   userBox.innerHTML = `
     <div class="notif-wrap">
-      <button type="button" id="notif-btn" class="notif-btn ${state.notifOpen ? 'on' : ''}" onclick="toggleNotifDropdown(event)" title="Notifications${unreadCount ? ` (${unreadCount} unread)` : ''}" aria-label="Notifications" aria-expanded="${state.notifOpen ? 'true' : 'false'}">
+      <button type="button" id="notif-btn" class="notif-btn ${state.notifOpen ? 'on' : ''}" onclick="toggleNotifDropdown(event)" title="Notifications${unreadCount ? ` (${unreadCount} new)` : ''}" aria-label="Notifications" aria-expanded="${state.notifOpen ? 'true' : 'false'}">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
           <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
@@ -2453,20 +2655,20 @@ function renderUserActions(activePortalTab = '') {
           <div class="notif-head">
             <div>
               <b>Notifications</b>
-              <small style="display:block; opacity:0.75; font-size:11px;">${unreadCount ? `${unreadCount} unread update(s)` : 'All caught up'}</small>
+              <small style="display:block; opacity:0.75; font-size:11px;">${unreadCount ? `${unreadCount} active update(s) (removed once viewed)` : 'No unseen updates'}</small>
             </div>
             <div style="display:flex; gap:6px;">
               <button type="button" class="btn sm w" onclick="refreshNotifications(event)">Refresh</button>
-              ${unreadCount > 0 ? '<button type="button" class="btn sm c" onclick="markAllNotifsRead(event)">Mark read</button>' : ''}
+              ${unreadCount > 0 ? '<button type="button" class="btn sm c" onclick="markAllNotifsRead(event)">Clear All</button>' : ''}
             </div>
           </div>
 
           <div class="notif-list">
             ${notifs.length ? notifs.map(n => `
-              <button type="button" class="notif-item ${n.unread ? 'unread' : ''}" data-sig="${escapeHtml(n.sig)}" data-portal="${escapeHtml(n.portalTarget)}" data-tab="${escapeHtml(n.adminTabTarget)}" onclick="handleNotifItemClick(this)">
+              <button type="button" class="notif-item unread" data-sig="${escapeHtml(n.sig)}" data-portal="${escapeHtml(n.portalTarget)}" data-tab="${escapeHtml(n.adminTabTarget)}" onclick="handleNotifItemClick(this)">
                 <div class="notif-item-top">
                   <span class="status-pill ${escapeHtml(n.statusClass)}" style="font-size:10px; padding:2px 9px;">${escapeHtml(n.status)}</span>
-                  ${n.unread ? '<span class="notif-unread-dot" aria-label="Unread"></span>' : ''}
+                  <span class="notif-unread-dot" aria-label="Unread"></span>
                 </div>
                 <div class="notif-item-title">${escapeHtml(n.title)}</div>
                 <div class="notif-item-msg">${escapeHtml(n.message)}</div>
@@ -2474,7 +2676,7 @@ function renderUserActions(activePortalTab = '') {
               </button>
             `).join('') : `
               <div style="text-align:center; padding:24px 12px; opacity:0.75; font-size:13px;">
-                No brief updates yet.<br>Accepted, rejected, and in-progress brief notifications appear here.
+                No unseen updates.<br>Notifications are cleared automatically after you view them.
               </div>
             `}
           </div>
@@ -2494,7 +2696,12 @@ function renderUserActions(activePortalTab = '') {
 
 function toggleNotifDropdown(e) {
   e?.stopPropagation?.();
-  state.notifOpen = !state.notifOpen;
+  if (state.notifOpen) {
+    flushViewedNotifs();
+    state.notifOpen = false;
+  } else {
+    state.notifOpen = true;
+  }
   renderUserActions(location.hash === '#/portal' ? state.portalView : '');
 }
 
@@ -2505,6 +2712,7 @@ function markAllNotifsRead(e) {
     seen.add(n.sig);
   }
   saveSeenNotifSet(seen);
+  openedNotifSigs = [];
   renderUserActions(location.hash === '#/portal' ? state.portalView : '');
 }
 
@@ -2524,6 +2732,7 @@ function handleNotifItemClick(btn) {
     const seen = getSeenNotifSet();
     seen.add(sig);
     saveSeenNotifSet(seen);
+    openedNotifSigs = openedNotifSigs.filter(s => s !== sig);
   }
   if (portalTarget === 'admin') {
     state.adminTab = adminTabTarget;
@@ -2721,6 +2930,7 @@ function setCurrencyMode(mode) {
 
 function switchAdminTab(tab) {
   state.adminTab = tab;
+  state.editingBriefStatusId = null;
   saveSessionNavState();
   render();
 }
@@ -3242,8 +3452,15 @@ async function handleSaveEditBrief(e, id) {
 }
 
 async function handleDeleteBrief(id) {
-  if (!confirm('Are you sure you want to cancel and delete this brief?')) return;
-  if (!state.supabase) return;
+  const confirmed = await showCustomConfirm({
+    badge: 'Cancel Brief',
+    title: 'Delete Project Brief?',
+    message: 'Are you sure you want to cancel and delete this submitted brief?',
+    confirmText: 'Delete Brief',
+    cancelText: 'Keep Brief',
+    danger: true
+  });
+  if (!confirmed || !state.supabase) return;
 
   const { error } = await state.supabase.from('briefs').delete().eq('id', id);
   if (error) {
@@ -3269,6 +3486,18 @@ function syncUpdatedBrief(data) {
   if (userIdx !== -1) state.userBriefs[userIdx] = data;
 }
 
+function toggleEditBriefDecision(briefId) {
+  state.editingBriefStatusId = briefId === null ? null : Number(briefId);
+  render();
+}
+
+async function handleApplyBriefDecision(id) {
+  const sel = $(`#decision-select-${id}`);
+  const picked = sel?.value;
+  if (picked !== 'Approved' && picked !== 'Rejected') return;
+  await handleAdminStatus(id, picked);
+}
+
 async function handleAdminStatus(id, newStatus) {
   if (!requireAdminSession()) return;
   const noteInput = $(`#note-${id}`);
@@ -3286,6 +3515,7 @@ async function handleAdminStatus(id, newStatus) {
     return;
   }
 
+  state.editingBriefStatusId = null;
   syncUpdatedBrief(data);
   showToast(`Brief marked as ${newStatus}.`);
   render();
@@ -3315,7 +3545,15 @@ async function handleAdminSaveNote(id) {
 
 async function handleAdminDeleteBrief(id) {
   if (!requireAdminSession()) return;
-  if (!confirm('Admin: Delete this brief permanently?')) return;
+  const confirmed = await showCustomConfirm({
+    badge: 'Admin Action',
+    title: 'Delete Client Brief?',
+    message: 'Are you sure you want to permanently remove this project brief?',
+    confirmText: 'Delete Brief',
+    cancelText: 'Cancel',
+    danger: true
+  });
+  if (!confirmed) return;
 
   const { error } = await state.supabase.from('briefs').delete().eq('id', id);
   if (error) {
@@ -3388,43 +3626,6 @@ async function handleUpdateUserAccess(userId, nextRole, nextSwitch) {
   render();
 }
 
-function purgeUserFromLocalState(userId, userEmail = '', removeProfile = false) {
-  const normalizedEmail = String(userEmail || '').trim().toLowerCase();
-  const isTargetBrief = (b) =>
-    b.user_id === userId ||
-    (normalizedEmail && String(b.user_email || '').trim().toLowerCase() === normalizedEmail);
-
-  state.allBriefs = state.allBriefs.filter(b => !isTargetBrief(b));
-  state.userBriefs = state.userBriefs.filter(b => !isTargetBrief(b));
-  if (normalizedEmail) {
-    state.inquiries = state.inquiries.filter(
-      inq => String(inq.email || '').trim().toLowerCase() !== normalizedEmail
-    );
-  }
-  if (removeProfile) {
-    state.clients = state.clients.filter(c => c.id !== userId);
-  } else {
-    const idx = state.clients.findIndex(c => c.id === userId);
-    if (idx !== -1) {
-      state.clients[idx] = {
-        ...state.clients[idx],
-        is_active: false,
-        role: 'user',
-        can_switch_views: false
-      };
-    }
-  }
-}
-
-async function clearUserDatabaseRecordsFallback(userId, userEmail) {
-  await state.supabase.from('briefs').delete().eq('user_id', userId);
-  const normalizedEmail = String(userEmail || '').trim().toLowerCase();
-  if (normalizedEmail) {
-    await state.supabase.from('briefs').delete().ilike('user_email', normalizedEmail);
-    await state.supabase.from('contact_messages').delete().ilike('email', normalizedEmail);
-  }
-}
-
 function handleToggleUserActiveFromBtn(btn) {
   const userId = btn?.dataset?.userId || '';
   const nextActive = btn?.dataset?.active === '1';
@@ -3434,33 +3635,58 @@ function handleToggleUserActiveFromBtn(btn) {
 async function handleToggleUserActive(userId, nextActive) {
   if (!requireAdminSession() || !userId) return;
   if (userId === state.currentUser.id && !nextActive) {
-    showToast('You cannot revoke your own active session.');
+    showToast('You cannot suspend your own active session.');
     return;
   }
 
   const target = state.clients.find(c => c.id === userId);
   const targetEmail = target?.email || 'this user';
 
-  if (!nextActive) {
-    if (!confirm(`Revoke access for ${targetEmail}? This immediately signs out their device and clears all their briefs & inquiries from the database.`)) {
+  const confirmed = await showCustomConfirm(
+    nextActive
+      ? {
+          badge: 'Account Access',
+          title: 'Unsuspend User?',
+          message: `Restore access for ${targetEmail}? They will be able to sign in again and access their preserved briefs.`,
+          confirmText: 'Unsuspend User',
+          cancelText: 'Cancel',
+          danger: false
+        }
+      : {
+          badge: 'Suspend Account',
+          title: 'Suspend User Account?',
+          message: `Suspend ${targetEmail}? Their open device session will be signed out immediately, while all of their briefs and inquiries stay safely preserved in the database.`,
+          confirmText: 'Suspend User',
+          cancelText: 'Cancel',
+          danger: true
+        }
+  );
+  if (!confirmed) return;
+
+  if (typeof state.supabase.rpc === 'function') {
+    const { data: rpcData, error: rpcError } = await state.supabase.rpc('admin_suspend_user', {
+      target_user_id: userId,
+      suspend: !nextActive
+    });
+
+    if (!rpcError && rpcData?.ok) {
+      const idx = state.clients.findIndex(c => c.id === userId);
+      if (idx !== -1) {
+        state.clients[idx] = {
+          ...state.clients[idx],
+          is_active: Boolean(nextActive),
+          role: nextActive ? state.clients[idx].role : 'user',
+          can_switch_views: nextActive ? state.clients[idx].can_switch_views : false
+        };
+      }
+      showToast(
+        nextActive
+          ? `Unsuspended ${targetEmail}. Account access restored.`
+          : `Suspended ${targetEmail}. Active sessions signed out; database records preserved.`
+      );
+      render();
       return;
     }
-
-    if (typeof state.supabase.rpc === 'function') {
-      const { data: rpcData, error: rpcError } = await state.supabase.rpc('admin_clear_user_data', {
-        target_user_id: userId,
-        remove_profile: false
-      });
-
-      if (!rpcError && rpcData?.ok) {
-        purgeUserFromLocalState(userId, targetEmail, false);
-        showToast(`Revoked ${targetEmail}, cleared database records (${rpcData.cleared_briefs || 0} brief(s)), and signed out their device.`);
-        render();
-        return;
-      }
-    }
-
-    await clearUserDatabaseRecordsFallback(userId, targetEmail);
   }
 
   const updates = nextActive
@@ -3475,65 +3701,21 @@ async function handleToggleUserActive(userId, nextActive) {
     .maybeSingle();
 
   if (error) {
-    showToast(`User access update failed: ${error.message}`);
+    showToast(`User suspension update failed: ${error.message}`);
     return;
   }
   if (!data) {
-    showToast('Run the latest supabase/schema.sql in Supabase SQL Editor to enable full user revocation.');
+    showToast('Run the latest supabase/schema.sql in Supabase SQL Editor to enable user suspension.');
     return;
   }
 
   const idx = state.clients.findIndex(c => c.id === userId);
   if (idx !== -1) state.clients[idx] = data;
-  if (!nextActive) {
-    purgeUserFromLocalState(userId, data.email || targetEmail, false);
-  }
-  showToast(nextActive ? `Restored access for ${data.email}.` : `Revoked ${data.email}, cleared database records, and signed out active sessions.`);
-  render();
-}
-
-function handleDeleteUserFromBtn(btn) {
-  const userId = btn?.dataset?.userId || '';
-  const email = btn?.dataset?.email || 'this user';
-  handleDeleteUser(userId, email);
-}
-
-async function handleDeleteUser(userId, email) {
-  if (!requireAdminSession() || !userId) return;
-  if (userId === state.currentUser.id) {
-    showToast('You cannot remove your own account while signed in.');
-    return;
-  }
-  if (!confirm(`Remove ${email}? This deletes their user profile, clears their briefs & inquiries from the database, and signs them out immediately.`)) return;
-
-  if (typeof state.supabase.rpc === 'function') {
-    const { data: rpcData, error: rpcError } = await state.supabase.rpc('admin_clear_user_data', {
-      target_user_id: userId,
-      remove_profile: true
-    });
-
-    if (!rpcError && rpcData?.ok) {
-      purgeUserFromLocalState(userId, email, true);
-      showToast(`Removed ${email} and cleared their database records (${rpcData.cleared_briefs || 0} brief(s)).`);
-      render();
-      return;
-    }
-  }
-
-  await clearUserDatabaseRecordsFallback(userId, email);
-
-  const { error } = await state.supabase
-    .from('profiles')
-    .delete()
-    .eq('id', userId);
-
-  if (error) {
-    showToast(`Could not remove user: ${error.message}`);
-    return;
-  }
-
-  purgeUserFromLocalState(userId, email, true);
-  showToast(`Removed ${email} and cleared their database records.`);
+  showToast(
+    nextActive
+      ? `Unsuspended ${data.email}. Access restored cleanly.`
+      : `Suspended ${data.email}. Active sessions signed out; database records preserved.`
+  );
   render();
 }
 
@@ -3617,7 +3799,15 @@ async function handleInquiryStatus(id, status) {
 
 async function handleDeleteInquiry(id) {
   if (!requireAdminSession()) return;
-  if (!confirm('Delete this inquiry?')) return;
+  const confirmed = await showCustomConfirm({
+    badge: 'Delete Inquiry',
+    title: 'Delete Contact Inquiry?',
+    message: 'Are you sure you want to delete this inquiry from the inbox?',
+    confirmText: 'Delete Inquiry',
+    cancelText: 'Cancel',
+    danger: true
+  });
+  if (!confirmed) return;
 
   const { error } = await state.supabase.from('contact_messages').delete().eq('id', id);
   if (error) {
@@ -3630,9 +3820,28 @@ async function handleDeleteInquiry(id) {
   render();
 }
 
+function updateServiceAmountPreview(prefix = 'srv') {
+  const currEl = $(`#${prefix}-currency`);
+  const amtEl = $(`#${prefix}-amount`);
+  const previewEl = $(`#${prefix}-amount-preview`);
+  if (!currEl || !amtEl || !previewEl) return;
+  const formatted = formatServiceAmount(currEl.value, amtEl.value);
+  previewEl.textContent = formatted
+    ? `Saved Price: ${formatted}`
+    : `Preview: Auto-suffixes ${currEl.value === '$' ? '/usd' : '/rupees'}`;
+}
+
 async function handleCreateService(e) {
   e.preventDefault();
   if (!requireAdminSession()) return;
+
+  const currency = $('#srv-currency')?.value === '$' ? '$' : '₹';
+  const rawAmount = $('#srv-amount')?.value.trim() || '';
+  const formattedPrice = formatServiceAmount(currency, rawAmount);
+  if (!formattedPrice) {
+    showToast('Please enter a valid service amount.');
+    return;
+  }
 
   const rawFeatures = $('#srv-features').value.trim();
   const features = rawFeatures
@@ -3641,8 +3850,8 @@ async function handleCreateService(e) {
 
   const payload = {
     title: $('#srv-title').value.trim(),
-    price_inr: $('#srv-inr').value.trim(),
-    price_usd: $('#srv-usd').value.trim(),
+    price_inr: currency === '₹' ? formattedPrice : '',
+    price_usd: currency === '$' ? formattedPrice : '',
     duration: $('#srv-dur').value.trim(),
     description: $('#srv-desc').value.trim(),
     features,
@@ -3667,25 +3876,33 @@ function openEditServiceModal(serviceId) {
   const srv = state.services.find(s => s.id === serviceId);
   if (!srv) return;
 
+  const parsedPrice = parseServiceAmount(srv);
   const featuresStr = Array.isArray(srv.features) ? srv.features.join(', ') : '';
+  const previewText = formatServiceAmount(parsedPrice.symbol, parsedPrice.amount) || 'Auto-suffixes /rupees or /usd';
   modalEl.innerHTML = `
-    <h3>Edit Service</h3>
+    <span class="modal-badge">Edit Package</span>
+    <h3 class="modal-title">Edit Service</h3>
     <form onsubmit="handleSaveEditService(event, ${Number(srv.id)})">
       <label>Service Title</label>
       <input id="edit-srv-title" value="${escapeHtml(srv.title)}" required>
-      <label>Price in INR (&#8377;)</label>
-      <input id="edit-srv-inr" value="${escapeHtml(srv.price_inr)}" required>
-      <label>Price in USD ($, optional)</label>
-      <input id="edit-srv-usd" value="${escapeHtml(srv.price_usd || '')}">
+      <label>Currency Symbol &amp; Amount</label>
+      <div class="currency-amount-row">
+        <select id="edit-srv-currency" aria-label="Currency symbol" onchange="updateServiceAmountPreview('edit-srv')">
+          <option value="₹" ${parsedPrice.symbol === '₹' ? 'selected' : ''}>&#8377; Rupees (/rupees)</option>
+          <option value="$" ${parsedPrice.symbol === '$' ? 'selected' : ''}>$ USD (/usd)</option>
+        </select>
+        <input id="edit-srv-amount" value="${escapeHtml(parsedPrice.amount)}" required placeholder="e.g. 7500" oninput="updateServiceAmountPreview('edit-srv')">
+      </div>
+      <div id="edit-srv-amount-preview" class="currency-preview-note">Saved Price: ${escapeHtml(previewText)}</div>
       <label>Duration</label>
       <input id="edit-srv-dur" value="${escapeHtml(srv.duration)}" required>
       <label>Description</label>
       <textarea id="edit-srv-desc" rows="2" required>${escapeHtml(srv.description)}</textarea>
       <label>Key Features (comma-separated)</label>
       <input id="edit-srv-features" value="${escapeHtml(featuresStr)}">
-      <div style="display:flex; gap:10px; margin-top:20px;">
-        <button class="btn c" type="submit">Save Service</button>
+      <div class="modal-actions" style="margin-top:20px;">
         <button class="btn w" type="button" onclick="modalEl.close()">Cancel</button>
+        <button class="btn c" type="submit">Save Service</button>
       </div>
     </form>
   `;
@@ -3696,6 +3913,14 @@ async function handleSaveEditService(e, id) {
   e.preventDefault();
   if (!requireAdminSession()) return;
 
+  const currency = $('#edit-srv-currency')?.value === '$' ? '$' : '₹';
+  const rawAmount = $('#edit-srv-amount')?.value.trim() || '';
+  const formattedPrice = formatServiceAmount(currency, rawAmount);
+  if (!formattedPrice) {
+    showToast('Please enter a valid service amount.');
+    return;
+  }
+
   const rawFeatures = $('#edit-srv-features').value.trim();
   const features = rawFeatures
     ? rawFeatures.split(',').map(f => f.trim()).filter(Boolean)
@@ -3703,8 +3928,8 @@ async function handleSaveEditService(e, id) {
 
   const updates = {
     title: $('#edit-srv-title').value.trim(),
-    price_inr: $('#edit-srv-inr').value.trim(),
-    price_usd: $('#edit-srv-usd').value.trim(),
+    price_inr: currency === '₹' ? formattedPrice : '',
+    price_usd: currency === '$' ? formattedPrice : '',
     duration: $('#edit-srv-dur').value.trim(),
     description: $('#edit-srv-desc').value.trim(),
     features
@@ -3732,7 +3957,15 @@ async function handleSaveEditService(e, id) {
 
 async function handleDeleteService(id) {
   if (!requireAdminSession()) return;
-  if (!confirm('Delete this service package?')) return;
+  const confirmed = await showCustomConfirm({
+    badge: 'Remove Service',
+    title: 'Delete Service Package?',
+    message: 'Are you sure you want to delete this service package from the website?',
+    confirmText: 'Delete Service',
+    cancelText: 'Cancel',
+    danger: true
+  });
+  if (!confirmed) return;
 
   const { error } = await state.supabase.from('services').delete().eq('id', id);
   if (error) {
@@ -3837,7 +4070,15 @@ async function handleSaveEditWork(e, id) {
 
 async function handleDeleteWork(id) {
   if (!requireAdminSession()) return;
-  if (!confirm('Delete this case study?')) return;
+  const confirmed = await showCustomConfirm({
+    badge: 'Remove Case Study',
+    title: 'Delete Case Study?',
+    message: 'Are you sure you want to delete this showcase case study?',
+    confirmText: 'Delete Case Study',
+    cancelText: 'Cancel',
+    danger: true
+  });
+  if (!confirmed) return;
 
   const { error } = await state.supabase.from('works').delete().eq('id', id);
   if (error) {
@@ -3852,10 +4093,12 @@ async function handleDeleteWork(id) {
 }
 
 window.addEventListener('hashchange', () => {
+  if (state.notifOpen) flushViewedNotifs();
   state.contactSubmitted = false;
   state.authNotice = '';
   state.appError = '';
   state.notifOpen = false;
+  state.editingBriefStatusId = null;
   if (isBrowserOffline()) {
     setOfflineState(true, false);
     render();
@@ -3896,6 +4139,23 @@ if (typeof document !== 'undefined' && document.addEventListener) {
       saveDraftField(el.id, el.value);
     }
   };
+  let validationPopupQueued = false;
+  document.addEventListener('invalid', (e) => {
+    e.preventDefault();
+    const field = e?.target;
+    if (!field || validationPopupQueued) return;
+    validationPopupQueued = true;
+    Promise.resolve().then(() => {
+      validationPopupQueued = false;
+    });
+    showCustomNotice({
+      badge: 'Form Check',
+      title: 'Please Check This Field',
+      message: field.validationMessage || 'Please complete this required field correctly before submitting.'
+    }).then(() => {
+      field.focus?.();
+    });
+  }, true);
   document.addEventListener('input', persistTargetDraft);
   document.addEventListener('change', persistTargetDraft);
   document.addEventListener('visibilitychange', () => {
@@ -3924,12 +4184,14 @@ if (typeof document !== 'undefined' && document.addEventListener) {
     }
     if (!state.notifOpen) return;
     if (!e.target?.closest?.('.notif-wrap')) {
+      flushViewedNotifs();
       state.notifOpen = false;
       renderUserActions(location.hash === '#/portal' ? state.portalView : '');
     }
   }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.notifOpen) {
+      flushViewedNotifs();
       state.notifOpen = false;
       renderUserActions(location.hash === '#/portal' ? state.portalView : '');
     }
