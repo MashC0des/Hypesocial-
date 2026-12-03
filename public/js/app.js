@@ -240,6 +240,7 @@ function restoreFormDrafts() {
     const saved = readDraftField(id);
     if (saved === null) continue;
     if (id === 'bf-service' && state.preselectedService) continue;
+    if (el.tagName === 'SELECT' && !Array.from(el.options || []).some(o => o.value === saved)) continue;
     el.value = saved;
     if (id === 'bf-service') {
       const selectedOpt = el.options?.[el.selectedIndex];
@@ -1139,10 +1140,7 @@ async function loadProtectedData() {
 }
 
 async function refreshAllData() {
-  state.loadingData = true;
-  render();
   await Promise.all([loadPublicData(), loadProtectedData()]);
-  state.loadingData = false;
   render();
 }
 
@@ -1297,6 +1295,16 @@ function parseServiceAmount(service) {
     .replace(/\/(rupees|usd|inr|month|project)\s*$/i, '')
     .trim();
   return { symbol, amount };
+}
+
+const SERVICE_DURATIONS = ['Weekly', 'Monthly', 'Yearly', 'By Project'];
+
+function normalizeServiceDuration(raw) {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val.includes('week')) return 'Weekly';
+  if (val.includes('year') || val.includes('annual')) return 'Yearly';
+  if (val.includes('project')) return 'By Project';
+  return 'Monthly';
 }
 
 function getServiceDisplayPrice(service) {
@@ -2047,21 +2055,11 @@ const Views = {
               <h1>Agency Admin Panel</h1>
               <p style="margin:0;">Logged in as <b>${escapeHtml(state.currentUser.name)}</b> (${escapeHtml(state.currentUser.email)}) &middot; Live Workspace</p>
             </div>
-            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
               ${canSwitchViews() ? '<button type="button" class="btn sm w" onclick="navigatePortal(\'user\')">Client View</button>' : ''}
+              <button type="button" class="btn sm w" onclick="refreshAllData(); showToast(\'Workspace data refreshed.\');" title="Refresh Data" aria-label="Refresh Data">&#8635; Refresh</button>
               <button class="btn sm w" onclick="logout()">Sign Out</button>
             </div>
-          </div>
-
-          <div class="pg-status-bar">
-            <div style="display:flex; align-items:center; gap:12px;">
-              <span class="pg-badge">
-                <span class="pg-dot"></span>
-                <span>Supabase Cloud Connected</span>
-              </span>
-              <span style="font-size:13px; opacity:0.85;">Live Auth &amp; Row-Level Security Active</span>
-            </div>
-            <button class="btn sm w" onclick="refreshAllData(); showToast('Workspace data refreshed.');">Refresh Data</button>
           </div>
 
           <div class="metrics-row">
@@ -2291,7 +2289,12 @@ const Views = {
             </div>
             <div id="srv-amount-preview" class="currency-preview-note">Preview: Auto-suffixes /rupees or /usd</div>
             <label>Estimated Duration</label>
-            <input id="srv-dur" required placeholder="e.g. 3 Weeks or Monthly">
+            <select id="srv-dur" required aria-label="Estimated Duration">
+              <option value="Weekly">Weekly</option>
+              <option value="Monthly" selected>Monthly</option>
+              <option value="Yearly">Yearly</option>
+              <option value="By Project">By Project</option>
+            </select>
             <label>Description</label>
             <textarea id="srv-desc" rows="2" required placeholder="Describe what is included"></textarea>
             <label>Key Features (comma-separated, optional)</label>
@@ -2845,6 +2848,8 @@ function render() {
     contentHtml = Views.errorPage(err?.message || 'Unexpected view error.');
   }
 
+  const prevScrollY = typeof window !== 'undefined' ? (window.scrollY || 0) : 0;
+
   app.innerHTML = contentHtml;
   restoreFormDrafts();
 
@@ -2881,10 +2886,12 @@ function render() {
 
   updateThemeIcon();
   updateFooterContact();
-  const nextRouteKey = `${viewKey}:${activePortalTab}:${state.adminTab}`;
+  const nextRouteKey = `${viewKey}:${activePortalTab}`;
   if (render.lastRouteKey !== nextRouteKey) {
     render.lastRouteKey = nextRouteKey;
     window.scrollTo(0, 0);
+  } else if (prevScrollY > 0) {
+    window.scrollTo(0, prevScrollY);
   }
 }
 
@@ -3894,8 +3901,10 @@ function openEditServiceModal(serviceId) {
         <input id="edit-srv-amount" value="${escapeHtml(parsedPrice.amount)}" required placeholder="e.g. 7500" oninput="updateServiceAmountPreview('edit-srv')">
       </div>
       <div id="edit-srv-amount-preview" class="currency-preview-note">Saved Price: ${escapeHtml(previewText)}</div>
-      <label>Duration</label>
-      <input id="edit-srv-dur" value="${escapeHtml(srv.duration)}" required>
+      <label>Estimated Duration</label>
+      <select id="edit-srv-dur" required aria-label="Estimated Duration">
+        ${SERVICE_DURATIONS.map(d => `<option value="${d}" ${normalizeServiceDuration(srv.duration) === d ? 'selected' : ''}>${d}</option>`).join('')}
+      </select>
       <label>Description</label>
       <textarea id="edit-srv-desc" rows="2" required>${escapeHtml(srv.description)}</textarea>
       <label>Key Features (comma-separated)</label>
