@@ -3683,8 +3683,12 @@ async function handleSaveEditBrief(e, id) {
   e.preventDefault();
   if (!state.supabase) return;
 
-  const title = $('#edit-title').value.trim();
-  const deliverables = $('#edit-deliv').value.trim();
+  const title = sanitizeInputText($('#edit-title').value, 200);
+  const deliverables = sanitizeInputText($('#edit-deliv').value, 3000);
+  if (!title || !deliverables) {
+    showToast('Please complete title and deliverables.');
+    return;
+  }
 
   const { data, error } = await state.supabase
     .from('briefs')
@@ -3694,7 +3698,7 @@ async function handleSaveEditBrief(e, id) {
     .single();
 
   if (error) {
-    showToast(`Update failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not update brief.'));
     return;
   }
 
@@ -3720,7 +3724,7 @@ async function handleDeleteBrief(id) {
 
   const { error } = await state.supabase.from('briefs').delete().eq('id', id);
   if (error) {
-    showToast(`Delete failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not delete brief.'));
     return;
   }
 
@@ -3757,7 +3761,7 @@ async function handleApplyBriefDecision(id) {
 async function handleAdminStatus(id, newStatus) {
   if (!requireAdminSession()) return;
   const noteInput = $(`#note-${id}`);
-  const admin_note = noteInput ? noteInput.value.trim() : '';
+  const admin_note = noteInput ? sanitizeInputText(noteInput.value, 1000) : '';
 
   const { data, error } = await state.supabase
     .from('briefs')
@@ -3767,7 +3771,7 @@ async function handleAdminStatus(id, newStatus) {
     .single();
 
   if (error) {
-    showToast(`Update failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not update brief status.'));
     return;
   }
 
@@ -3780,7 +3784,7 @@ async function handleAdminStatus(id, newStatus) {
 async function handleAdminSaveNote(id) {
   if (!requireAdminSession()) return;
   const noteInput = $(`#note-${id}`);
-  const admin_note = noteInput ? noteInput.value.trim() : '';
+  const admin_note = noteInput ? sanitizeInputText(noteInput.value, 1000) : '';
 
   const { data, error } = await state.supabase
     .from('briefs')
@@ -3790,7 +3794,7 @@ async function handleAdminSaveNote(id) {
     .single();
 
   if (error) {
-    showToast(`Note update failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not save director note.'));
     return;
   }
 
@@ -3813,7 +3817,7 @@ async function handleAdminDeleteBrief(id) {
 
   const { error } = await state.supabase.from('briefs').delete().eq('id', id);
   if (error) {
-    showToast(`Delete failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not delete brief.'));
     return;
   }
 
@@ -3863,7 +3867,7 @@ async function handleUpdateUserAccess(userId, nextRole, nextSwitch) {
   }
 
   if (error) {
-    showToast(`Access update failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Access update failed.'));
     return;
   }
 
@@ -4053,7 +4057,7 @@ async function handleInquiryStatus(id, status) {
     .single();
 
   if (error) {
-    showToast(`Update failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not update inquiry status.'));
     return;
   }
 
@@ -4077,7 +4081,7 @@ async function handleDeleteInquiry(id) {
 
   const { error } = await state.supabase.from('contact_messages').delete().eq('id', id);
   if (error) {
-    showToast(`Delete failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not delete inquiry.'));
     return;
   }
 
@@ -4260,7 +4264,7 @@ async function handleDeleteService(id) {
 
   const { error } = await state.supabase.from('services').delete().eq('id', id);
   if (error) {
-    showToast(`Delete failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not delete service.'));
     return;
   }
 
@@ -4374,7 +4378,7 @@ async function handleDeleteWork(id) {
 
   const { error } = await state.supabase.from('works').delete().eq('id', id);
   if (error) {
-    showToast(`Delete failed: ${error.message}`);
+    showToast(getSafeUserError(error, 'Could not delete case study.'));
     return;
   }
 

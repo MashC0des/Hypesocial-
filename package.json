@@ -3,6 +3,9 @@
   "version": "2.0.0",
   "description": "The Hype Social - Digital Marketing Agency Web Platform powered by Supabase & Vercel",
   "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js"
