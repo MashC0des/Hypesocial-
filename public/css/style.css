@@ -1263,6 +1263,13 @@ dialog {
   align-items: center;
 }
 
+.duration-amount-row {
+  display: grid;
+  grid-template-columns: 105px 1fr;
+  gap: 10px;
+  align-items: center;
+}
+
 .currency-preview-note {
   margin-top: 6px;
   font-size: 12px;

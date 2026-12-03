@@ -192,7 +192,7 @@ const DRAFT_FIELDS = new Set([
   'bf-title', 'bf-service', 'bf-custom-budget', 'bf-custom-desc', 'bf-deliv',
   'reg-name', 'reg-co', 'reg-biz-desc', 'reg-email', 'auth-email',
   'page-prof-name', 'page-prof-company', 'page-prof-desc',
-  'srv-title', 'srv-currency', 'srv-amount', 'srv-dur', 'srv-desc', 'srv-features',
+  'srv-title', 'srv-currency', 'srv-amount', 'srv-dur-num', 'srv-dur-unit', 'srv-desc', 'srv-features',
   'wrk-title', 'wrk-client', 'wrk-region', 'wrk-cat', 'wrk-year', 'wrk-desc',
   'set-email', 'set-phone', 'set-address', 'set-hours', 'set-ig', 'set-fb', 'set-wa'
 ]);
@@ -251,6 +251,7 @@ function restoreFormDrafts() {
     }
   }
   updateServiceAmountPreview('srv');
+  updateServiceDurationPreview('srv');
 }
 
 function saveSessionNavState() {
@@ -1307,6 +1308,22 @@ function normalizeServiceDuration(raw) {
   return 'Monthly';
 }
 
+function formatServiceDuration(rawCount, rawUnit) {
+  const count = Math.max(1, Math.min(100, parseInt(rawCount, 10) || 1));
+  const unit = normalizeServiceDuration(rawUnit);
+  if (unit === 'Weekly') return count === 1 ? '1 Week' : `${count} Weeks`;
+  if (unit === 'Monthly') return count === 1 ? '1 Month' : `${count} Months`;
+  if (unit === 'Yearly') return count === 1 ? '1 Year' : `${count} Years`;
+  return count === 1 ? 'By Project' : `${count} Projects`;
+}
+
+function parseServiceDuration(raw) {
+  const text = String(raw || '').trim();
+  const match = text.match(/(\d+)/);
+  const count = match ? Math.max(1, Math.min(100, parseInt(match[1], 10) || 1)) : 1;
+  return { count, unit: normalizeServiceDuration(text) };
+}
+
 function getServiceDisplayPrice(service) {
   if (!service) return '';
   const inr = String(service.price_inr || '').trim();
@@ -2289,12 +2306,16 @@ const Views = {
             </div>
             <div id="srv-amount-preview" class="currency-preview-note">Preview: Auto-suffixes /rupees or /usd</div>
             <label>Estimated Duration</label>
-            <select id="srv-dur" required aria-label="Estimated Duration">
-              <option value="Weekly">Weekly</option>
-              <option value="Monthly" selected>Monthly</option>
-              <option value="Yearly">Yearly</option>
-              <option value="By Project">By Project</option>
-            </select>
+            <div class="duration-amount-row">
+              <input id="srv-dur-num" type="number" min="1" max="100" step="1" value="1" required aria-label="Duration number" oninput="updateServiceDurationPreview('srv')" onchange="updateServiceDurationPreview('srv')">
+              <select id="srv-dur-unit" required aria-label="Duration unit" onchange="updateServiceDurationPreview('srv')">
+                <option value="Weekly">Weekly (Week / Weeks)</option>
+                <option value="Monthly" selected>Monthly (Month / Months)</option>
+                <option value="Yearly">Yearly (Year / Years)</option>
+                <option value="By Project">By Project</option>
+              </select>
+            </div>
+            <div id="srv-dur-preview" class="currency-preview-note">Saved Duration: 1 Month</div>
             <label>Description</label>
             <textarea id="srv-desc" rows="2" required placeholder="Describe what is included"></textarea>
             <label>Key Features (comma-separated, optional)</label>
@@ -2309,7 +2330,7 @@ const Views = {
             ${state.services.length ? state.services.map(s => `
               <div class="service-list-item">
                 <div>
-                  <b>${escapeHtml(s.title)}</b> &mdash; <small style="color:var(--red); font-weight:700;">${escapeHtml(getServiceDisplayPrice(s))}</small>
+                  <b>${escapeHtml(s.title)}</b> &mdash; <small style="color:var(--red); font-weight:700;">${escapeHtml(getServiceDisplayPrice(s))}</small> <small>&middot; ${escapeHtml(s.duration || '')}</small>
                 </div>
                 <div style="display:flex; gap:8px;">
                   <button class="btn sm w" onclick="openEditServiceModal(${Number(s.id)})">Edit</button>
@@ -3838,6 +3859,14 @@ function updateServiceAmountPreview(prefix = 'srv') {
     : `Preview: Auto-suffixes ${currEl.value === '$' ? '/usd' : '/rupees'}`;
 }
 
+function updateServiceDurationPreview(prefix = 'srv') {
+  const numEl = $(`#${prefix}-dur-num`);
+  const unitEl = $(`#${prefix}-dur-unit`);
+  const previewEl = $(`#${prefix}-dur-preview`);
+  if (!numEl || !unitEl || !previewEl) return;
+  previewEl.textContent = `Saved Duration: ${formatServiceDuration(numEl.value, unitEl.value)}`;
+}
+
 async function handleCreateService(e) {
   e.preventDefault();
   if (!requireAdminSession()) return;
@@ -3850,6 +3879,10 @@ async function handleCreateService(e) {
     return;
   }
 
+  const durCount = $('#srv-dur-num')?.value || 1;
+  const durUnit = $('#srv-dur-unit')?.value || 'Monthly';
+  const formattedDuration = formatServiceDuration(durCount, durUnit);
+
   const rawFeatures = $('#srv-features').value.trim();
   const features = rawFeatures
     ? rawFeatures.split(',').map(f => f.trim()).filter(Boolean)
@@ -3859,7 +3892,7 @@ async function handleCreateService(e) {
     title: $('#srv-title').value.trim(),
     price_inr: currency === '₹' ? formattedPrice : '',
     price_usd: currency === '$' ? formattedPrice : '',
-    duration: $('#srv-dur').value.trim(),
+    duration: formattedDuration,
     description: $('#srv-desc').value.trim(),
     features,
     sort_order: state.services.length + 1
@@ -3884,8 +3917,10 @@ function openEditServiceModal(serviceId) {
   if (!srv) return;
 
   const parsedPrice = parseServiceAmount(srv);
+  const parsedDuration = parseServiceDuration(srv.duration);
   const featuresStr = Array.isArray(srv.features) ? srv.features.join(', ') : '';
   const previewText = formatServiceAmount(parsedPrice.symbol, parsedPrice.amount) || 'Auto-suffixes /rupees or /usd';
+  const durPreview = formatServiceDuration(parsedDuration.count, parsedDuration.unit);
   modalEl.innerHTML = `
     <span class="modal-badge">Edit Package</span>
     <h3 class="modal-title">Edit Service</h3>
@@ -3902,9 +3937,13 @@ function openEditServiceModal(serviceId) {
       </div>
       <div id="edit-srv-amount-preview" class="currency-preview-note">Saved Price: ${escapeHtml(previewText)}</div>
       <label>Estimated Duration</label>
-      <select id="edit-srv-dur" required aria-label="Estimated Duration">
-        ${SERVICE_DURATIONS.map(d => `<option value="${d}" ${normalizeServiceDuration(srv.duration) === d ? 'selected' : ''}>${d}</option>`).join('')}
-      </select>
+      <div class="duration-amount-row">
+        <input id="edit-srv-dur-num" type="number" min="1" max="100" step="1" value="${Number(parsedDuration.count)}" required aria-label="Duration number" oninput="updateServiceDurationPreview('edit-srv')" onchange="updateServiceDurationPreview('edit-srv')">
+        <select id="edit-srv-dur-unit" required aria-label="Duration unit" onchange="updateServiceDurationPreview('edit-srv')">
+          ${SERVICE_DURATIONS.map(d => `<option value="${d}" ${parsedDuration.unit === d ? 'selected' : ''}>${d}</option>`).join('')}
+        </select>
+      </div>
+      <div id="edit-srv-dur-preview" class="currency-preview-note">Saved Duration: ${escapeHtml(durPreview)}</div>
       <label>Description</label>
       <textarea id="edit-srv-desc" rows="2" required>${escapeHtml(srv.description)}</textarea>
       <label>Key Features (comma-separated)</label>
@@ -3930,6 +3969,10 @@ async function handleSaveEditService(e, id) {
     return;
   }
 
+  const durCount = $('#edit-srv-dur-num')?.value || 1;
+  const durUnit = $('#edit-srv-dur-unit')?.value || 'Monthly';
+  const formattedDuration = formatServiceDuration(durCount, durUnit);
+
   const rawFeatures = $('#edit-srv-features').value.trim();
   const features = rawFeatures
     ? rawFeatures.split(',').map(f => f.trim()).filter(Boolean)
@@ -3939,7 +3982,7 @@ async function handleSaveEditService(e, id) {
     title: $('#edit-srv-title').value.trim(),
     price_inr: currency === '₹' ? formattedPrice : '',
     price_usd: currency === '$' ? formattedPrice : '',
-    duration: $('#edit-srv-dur').value.trim(),
+    duration: formattedDuration,
     description: $('#edit-srv-desc').value.trim(),
     features
   };
