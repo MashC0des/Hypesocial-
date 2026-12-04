@@ -1427,7 +1427,7 @@ const Views = {
           <div style="background:#FFFFFF; border-radius:8px; padding:22px 18px; box-shadow:0 4px 16px rgba(0,0,0,0.06);">
             <img src="images/logo-cropped.png" alt="The Hype Social" style="max-height:115px; width:auto; max-width:100%; display:block; margin:0 auto; object-fit:contain;">
           </div>
-          <div class="hubs-tag">VIP Road, Vesu, Surat (HQ) &middot; Pan-India &amp; Global</div>
+          <div class="hubs-tag">Surat, Gujarat</div>
         </div>
       </div>
     </section>
