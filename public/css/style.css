@@ -2223,6 +2223,76 @@ input[readonly] {
   gap: 18px;
 }
 
+.page-title-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.page-title-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--red-soft);
+  border: 1px solid rgba(255, 59, 48, 0.35);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.page-title-row:hover .star-spin {
+  transform: rotate(45deg) scale(1.08);
+}
+
+.gfx-box.service-gfx {
+  height: 48px;
+  margin-bottom: 14px;
+  padding: 0 12px;
+}
+
+.g-play-tri,
+.g-target-core,
+.g-rocket-group {
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.showcase-interactive:hover .g-play-tri,
+.showcase-interactive.is-active .g-play-tri {
+  transform: translateX(2px) scale(1.08);
+  transform-origin: center;
+}
+
+.showcase-interactive:hover .g-target-core,
+.showcase-interactive.is-active .g-target-core {
+  transform: scale(1.25);
+  transform-origin: center;
+}
+
+.showcase-interactive:hover .g-rocket-group,
+.showcase-interactive.is-active .g-rocket-group {
+  transform: translate(2px, -2px);
+}
+
+.info-gfx-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.contact-info-card.showcase-interactive:hover,
+.contact-info-card.showcase-interactive.is-active {
+  border-color: rgba(255, 59, 48, 0.45);
+  transform: translateY(-2px);
+}
+
+.contact-info-card.showcase-interactive:hover .faq-icon-badge,
+.contact-info-card.showcase-interactive.is-active .faq-icon-badge {
+  background: var(--red-soft);
+  border-color: rgba(255, 59, 48, 0.48);
+  transform: rotate(-6deg);
+}
+
 @media (max-width: 600px) {
   .cta-brand-wrap {
     align-items: flex-start;
@@ -2239,6 +2309,9 @@ input[readonly] {
   .g-chart,
   .g-node-r,
   .g-sprint-dot,
+  .g-play-tri,
+  .g-target-core,
+  .g-rocket-group,
   .faq-icon-badge {
     transition: none !important;
   }

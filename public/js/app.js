@@ -1472,7 +1472,7 @@ function getShowcaseUspGraphic(idx) {
     `;
   }
   if (idx === 2) {
-    return `<span class="g-curr-pill" id="home-curr-pill">&#8377; INR &harr; $ USD</span>`;
+    return `<span class="g-curr-pill">&#8377; INR &harr; $ USD</span>`;
   }
   return `
     <svg viewBox="0 0 74 36" width="70" height="34" aria-hidden="true">
@@ -1489,9 +1489,104 @@ function getShowcaseFaqIcon(idx) {
     '<polygon points="4,3 16,10 10,12 8,17" fill="none" stroke="var(--red)" stroke-width="1.8" stroke-linejoin="round"/>',
     '<circle cx="10" cy="10" r="7" fill="none" stroke="var(--red)" stroke-width="1.8"/><circle cx="10" cy="10" r="2.5" fill="var(--red)"/>',
     '<circle cx="10" cy="10" r="7" fill="none" stroke="var(--red)" stroke-width="1.8"/><ellipse cx="10" cy="10" rx="3" ry="7" fill="none" stroke="var(--red)" stroke-width="1.4"/><line x1="3" y1="10" x2="17" y2="10" stroke="var(--red)" stroke-width="1.4"/>',
-    '<line x1="4" y1="7" x2="16" y2="7" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="7" r="2" fill="var(--card-bg)" stroke="var(--red)" stroke-width="1.8"/><line x1="4" y1="13" x2="16" y2="13" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="13" r="2" fill="var(--card-bg)" stroke="var(--red)" stroke-width="1.8"/>'
+    '<line x1="4" y1="7" x2="16" y2="7" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="7" r="2" fill="var(--card-bg)" stroke="var(--red)" stroke-width="1.8"/><line x1="4" y1="13" x2="16" y2="13" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="13" r="2" fill="var(--card-bg)" stroke="var(--red)" stroke-width="1.8"/>',
+    '<path d="M16 10a6 6 0 1 1-1.7-4.2" fill="none" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round"/><polyline points="16,3.5 16,7 12.5,7" fill="none" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<rect x="3" y="4" width="14" height="12" rx="2.5" fill="none" stroke="var(--red)" stroke-width="1.8"/><line x1="3" y1="8.5" x2="17" y2="8.5" stroke="var(--red)" stroke-width="1.5"/><circle cx="7" cy="12" r="1.4" fill="var(--red)"/>'
   ];
   return `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">${icons[idx % icons.length]}</svg>`;
+}
+
+function getServiceCardGraphic(title) {
+  const key = String(title || '').toLowerCase();
+  if (key.includes('growth suite') || key.includes('all-in-one') || key.includes('complete')) {
+    return `
+      <svg viewBox="0 0 64 34" width="60" height="32" aria-hidden="true">
+        <g class="g-rocket-group">
+          <path d="M24 25 L40 9 L45 14 L29 30 Z" fill="#FF3B30" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <circle cx="48" cy="9" r="2.2" fill="#FF3B30"/>
+          <line x1="14" y1="26" x2="21" y2="19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </g>
+      </svg>
+    `;
+  }
+  if (key.includes('content') || key.includes('reel') || key.includes('video')) {
+    return `
+      <svg viewBox="0 0 64 34" width="60" height="32" aria-hidden="true">
+        <rect x="14" y="5" width="36" height="24" rx="5" fill="none" stroke="currentColor" stroke-width="2"/>
+        <polygon class="g-play-tri" points="28,11 40,17 28,23" fill="#FF3B30"/>
+      </svg>
+    `;
+  }
+  if (key.includes('creative') || key.includes('design')) {
+    return `
+      <svg viewBox="0 0 64 34" width="60" height="32" aria-hidden="true">
+        <rect class="g-stack-back" x="12" y="8" width="24" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="1.8" opacity="0.5"/>
+        <rect class="g-stack-front" x="28" y="6" width="26" height="20" rx="4" fill="#FF3B30" stroke="#0E0A09" stroke-width="1.6"/>
+        <line x1="34" y1="14" x2="48" y2="14" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+        <line x1="34" y1="19" x2="43" y2="19" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+      </svg>
+    `;
+  }
+  if (key.includes('paid') || key.includes('ads') || key.includes('meta') || key.includes('google')) {
+    return `
+      <svg viewBox="0 0 64 34" width="60" height="32" aria-hidden="true">
+        <circle cx="32" cy="17" r="12" fill="none" stroke="currentColor" stroke-width="1.8" opacity="0.65"/>
+        <circle cx="32" cy="17" r="7" fill="none" stroke="#FF3B30" stroke-width="1.8"/>
+        <circle class="g-target-core" cx="32" cy="17" r="3" fill="#FF3B30"/>
+      </svg>
+    `;
+  }
+  if (key.includes('brand') || key.includes('identity')) {
+    return `
+      <svg viewBox="0 0 64 34" width="60" height="32" aria-hidden="true">
+        <g class="star-spin" style="transform-origin:32px 17px;">
+          <path d="M32 4V30M20.7 10.5L43.3 23.5M43.3 10.5L20.7 23.5" stroke="#FF3B30" stroke-width="2.8" stroke-linecap="round"/>
+        </g>
+      </svg>
+    `;
+  }
+  if (key.includes('seo') || key.includes('strategy')) {
+    return `
+      <svg viewBox="0 0 64 34" width="60" height="32" aria-hidden="true">
+        <polyline class="g-chart" points="12,26 25,18 35,21 50,8" fill="none" stroke="#FF3B30" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="50" cy="8" r="3.5" fill="#FF3B30"/>
+      </svg>
+    `;
+  }
+  return `
+    <svg viewBox="0 0 64 34" width="60" height="32" aria-hidden="true">
+      <circle cx="18" cy="17" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <line x1="25" y1="17" x2="39" y2="17" stroke="#FF3B30" stroke-width="2" stroke-dasharray="3 3"/>
+      <circle class="g-node-r" cx="46" cy="17" r="6" fill="#FF3B30"/>
+    </svg>
+  `;
+}
+
+function getInfoBadgeSvg(kind) {
+  const map = {
+    pin: '<path d="M10 2.5C7 2.5 4.8 4.7 4.8 7.6C4.8 11.6 10 17.5 10 17.5C10 17.5 15.2 11.6 15.2 7.6C15.2 4.7 13 2.5 10 2.5Z" fill="none" stroke="var(--red)" stroke-width="1.8"/><circle cx="10" cy="7.6" r="1.8" fill="var(--red)"/>',
+    mail: '<rect x="3" y="4.5" width="14" height="11" rx="2" fill="none" stroke="var(--red)" stroke-width="1.8"/><polyline points="3.5,5.5 10,11 16.5,5.5" fill="none" stroke="var(--red)" stroke-width="1.8" stroke-linejoin="round"/>',
+    phone: '<path d="M5.5 3.5h3l1.3 3.4-1.8 1.4a9.2 9.2 0 0 0 3.7 3.7l1.4-1.8 3.4 1.3v3a1.5 1.5 0 0 1-1.6 1.5C8.5 15.6 4.4 11.5 4 5.1A1.5 1.5 0 0 1 5.5 3.5Z" fill="none" stroke="var(--red)" stroke-width="1.7" stroke-linejoin="round"/>',
+    clock: '<circle cx="10" cy="10" r="7" fill="none" stroke="var(--red)" stroke-width="1.8"/><polyline points="10,6 10,10 13,12" fill="none" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round"/>',
+    share: '<circle cx="14.5" cy="5.5" r="2.2" fill="none" stroke="var(--red)" stroke-width="1.7"/><circle cx="5.5" cy="10" r="2.2" fill="none" stroke="var(--red)" stroke-width="1.7"/><circle cx="14.5" cy="14.5" r="2.2" fill="none" stroke="var(--red)" stroke-width="1.7"/><line x1="7.5" y1="9" x2="12.5" y2="6.5" stroke="var(--red)" stroke-width="1.6"/><line x1="7.5" y1="11" x2="12.5" y2="13.5" stroke="var(--red)" stroke-width="1.6"/>',
+    step1: '<circle cx="10" cy="10" r="6.5" fill="none" stroke="var(--red)" stroke-width="1.8"/><circle cx="10" cy="10" r="2" fill="var(--red)"/>',
+    step2: '<rect x="4" y="4" width="12" height="12" rx="2.5" fill="none" stroke="var(--red)" stroke-width="1.8"/><polyline points="7,10 9.2,12.2 13.2,8" fill="none" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    step3: '<polyline points="4,14 8.2,10 11,12 16,6" fill="none" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+  };
+  return `<span class="faq-icon-badge"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">${map[kind] || map.step1}</svg></span>`;
+}
+
+function renderPageTitleRow(headingHtml) {
+  return `
+    <div class="page-title-row">
+      <span class="page-title-badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" class="star-spin">
+          <path d="M12 2V22M3.34 7L20.66 17M20.66 7L3.34 17" stroke="#FF3B30" stroke-width="2.8" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <h1 style="margin:0;">${headingHtml}</h1>
+    </div>
+  `;
 }
 
 // ==============================================================================
@@ -1653,7 +1748,7 @@ const Views = {
         </div>
         <div class="four-col">
           ${AGENCY_USPS.map((u, idx) => `
-            <div class="card usp-card showcase-interactive" ${idx === 2 ? 'id="home-currency-card"' : ''}>
+            <div class="card usp-card showcase-interactive" ${idx === 2 ? 'data-curr-card="true"' : ''}>
               <div class="gfx-box" style="height:52px;">
                 <span class="usp-label" style="margin:0;">${escapeHtml(u.tag)}</span>
                 ${getShowcaseUspGraphic(idx)}
@@ -1719,8 +1814,8 @@ const Views = {
     <section>
       <div class="wrap">
         <div style="margin-bottom:34px;">
-          <h1>About The Hype Social</h1>
-          <p class="lead" style="margin-top:10px;">A Surat-based creative &amp; performance marketing studio built for ambitious Indian and global brands.</p>
+          ${renderPageTitleRow('About The Hype Social')}
+          <p class="lead" style="margin-top:12px;">A Surat-based creative &amp; performance marketing studio built for ambitious Indian and global brands.</p>
         </div>
 
         <div class="two-col" style="margin-bottom:48px;">
@@ -1737,17 +1832,32 @@ const Views = {
           <div class="glass-panel">
             <h2>How Onboarding Works</h2>
             <div class="contact-info-list" style="margin-top:14px;">
-              <div class="contact-info-card">
-                <small>Step 1 &middot; Discovery</small>
-                <div>Share your project inquiry on the Contact page or submit a brief inside your Client Account.</div>
+              <div class="contact-info-card showcase-interactive">
+                <div class="info-gfx-row">
+                  ${getInfoBadgeSvg('step1')}
+                  <div>
+                    <small>Step 1 &middot; Discovery</small>
+                    <div>Share your project inquiry on the Contact page or submit a brief inside your Client Account.</div>
+                  </div>
+                </div>
               </div>
-              <div class="contact-info-card">
-                <small>Step 2 &middot; Scope &amp; Kickoff</small>
-                <div>We align on deliverables, sprint duration (2&ndash;6 weeks), and INR/USD budget before production begins.</div>
+              <div class="contact-info-card showcase-interactive">
+                <div class="info-gfx-row">
+                  ${getInfoBadgeSvg('step2')}
+                  <div>
+                    <small>Step 2 &middot; Scope &amp; Kickoff</small>
+                    <div>We align on deliverables, sprint duration (2&ndash;6 weeks), and INR/USD budget before production begins.</div>
+                  </div>
+                </div>
               </div>
-              <div class="contact-info-card">
-                <small>Step 3 &middot; Production &amp; Launch</small>
-                <div>Track milestones, creative feedback, and approval status in real time until launch.</div>
+              <div class="contact-info-card showcase-interactive">
+                <div class="info-gfx-row">
+                  ${getInfoBadgeSvg('step3')}
+                  <div>
+                    <small>Step 3 &middot; Production &amp; Launch</small>
+                    <div>Track milestones, creative feedback, and approval status in real time until launch.</div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1755,9 +1865,12 @@ const Views = {
 
         <h2 style="margin-bottom:20px;">Why Brands Work With Us</h2>
         <div class="four-col" style="margin-bottom:56px;">
-          ${AGENCY_USPS.map(u => `
-            <div class="card usp-card">
-              <span class="usp-label">${escapeHtml(u.tag)}</span>
+          ${AGENCY_USPS.map((u, idx) => `
+            <div class="card usp-card showcase-interactive" ${idx === 2 ? 'data-curr-card="true"' : ''}>
+              <div class="gfx-box" style="height:52px;">
+                <span class="usp-label" style="margin:0;">${escapeHtml(u.tag)}</span>
+                ${getShowcaseUspGraphic(idx)}
+              </div>
               <h3>${escapeHtml(u.title)}</h3>
               <p style="font-size:14px; opacity:0.88; margin:0;">${escapeHtml(u.desc)}</p>
             </div>
@@ -1769,18 +1882,29 @@ const Views = {
           <p style="margin:0; opacity:0.8;">Everything you need to know before starting a sprint with us.</p>
         </div>
         <div class="faq-list" style="margin-bottom:48px;">
-          ${AGENCY_FAQS.map(f => `
+          ${AGENCY_FAQS.map((f, idx) => `
             <details class="faq-item">
-              <summary>${escapeHtml(f.q)}</summary>
+              <summary>
+                <span class="faq-q-wrap">
+                  <span class="faq-icon-badge">${getShowcaseFaqIcon(idx)}</span>
+                  <span>${escapeHtml(f.q)}</span>
+                </span>
+              </summary>
               <div class="faq-body">${escapeHtml(f.a)}</div>
             </details>
           `).join('')}
         </div>
 
         <div class="cta-banner">
-          <div>
-            <h2>Have A Question Not Listed Here?</h2>
-            <p style="margin-top:8px; opacity:0.85;">Send us a message and our Surat studio team will reply within one business day.</p>
+          <div class="cta-brand-wrap">
+            <svg viewBox="0 0 48 48" width="44" height="44" class="star-spin" style="flex-shrink:0;" aria-hidden="true">
+              <circle cx="24" cy="24" r="22" fill="var(--red-soft)" stroke="var(--red)" stroke-width="1.5"/>
+              <path d="M24 11V37M12.7 17.5L35.3 30.5M35.3 17.5L12.7 30.5" stroke="#FF3B30" stroke-width="3.2" stroke-linecap="round"/>
+            </svg>
+            <div>
+              <h2>Have A Question Not Listed Here?</h2>
+              <p style="margin-top:8px; opacity:0.85;">Send us a message and our Surat studio team will reply within one business day.</p>
+            </div>
           </div>
           <div style="display:flex; gap:12px; flex-wrap:wrap;">
             <a class="btn c" href="#/contact">Ask Us Directly &rarr;</a>
@@ -1796,8 +1920,8 @@ const Views = {
       <div class="wrap">
         <div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:18px; margin-bottom:34px;">
           <div>
-            <h1>Services &amp; Pricing</h1>
-            <p class="lead" style="margin-top:10px;">Focused creative and performance marketing packages for Indian and global brands.</p>
+            ${renderPageTitleRow('Services &amp; Pricing')}
+            <p class="lead" style="margin-top:12px;">Focused creative and performance marketing packages for Indian and global brands.</p>
           </div>
 
           ${hasUsdPricing() ? `
@@ -1819,13 +1943,14 @@ const Views = {
               const features = Array.isArray(s.features) ? s.features : [];
               const targetHref = state.currentUser ? '#/portal' : '#/login';
               return `
-                <div class="card service-card">
+                <div class="card service-card showcase-interactive">
                   <div>
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                      <span class="tag">Duration: ${escapeHtml(s.duration)}</span>
-                      ${s.is_featured && String(s.price_inr || '').includes('15,000') ? '<span class="tag" style="background:var(--red); color:#FFFFFF; border-color:var(--red);">All-In-One Plan</span>' : ''}
+                    <div class="gfx-box service-gfx">
+                      <span class="tag" style="margin:0;">Duration: ${escapeHtml(s.duration)}</span>
+                      ${getServiceCardGraphic(s.title)}
                     </div>
-                    <h3 style="margin-top:12px;">${escapeHtml(s.title)}</h3>
+                    ${s.is_featured && String(s.price_inr || '').includes('15,000') ? '<div style="margin-bottom:8px;"><span class="tag" style="background:var(--red); color:#FFFFFF; border-color:var(--red);">All-In-One Plan</span></div>' : ''}
+                    <h3 style="margin-top:4px;">${escapeHtml(s.title)}</h3>
                     ${renderPriceHtml(s)}
                     <p style="font-size:14px; opacity:0.85;">${escapeHtml(s.description)}</p>
                     ${features.length ? `
@@ -1869,8 +1994,8 @@ const Views = {
       <section>
         <div class="wrap">
           <div style="margin-bottom:34px;">
-            <h1>Contact &amp; Project Inquiry</h1>
-            <p class="lead" style="margin-top:10px;">Have a product launch, retainer, or custom campaign in mind? Reach out to our team directly.</p>
+            ${renderPageTitleRow('Contact &amp; Project Inquiry')}
+            <p class="lead" style="margin-top:12px;">Have a product launch, retainer, or custom campaign in mind? Reach out to our team directly.</p>
           </div>
 
           <div class="two-col">
@@ -1882,34 +2007,59 @@ const Views = {
               </p>
 
               <div class="contact-info-list">
-                <div class="contact-info-card">
-                  <small>Studio Headquarters</small>
-                  <div>${escapeHtml(cfg.contact_address)}</div>
+                <div class="contact-info-card showcase-interactive">
+                  <div class="info-gfx-row">
+                    ${getInfoBadgeSvg('pin')}
+                    <div>
+                      <small>Studio Headquarters</small>
+                      <div>${escapeHtml(cfg.contact_address)}</div>
+                    </div>
+                  </div>
                 </div>
-                <div class="contact-info-card">
-                  <small>Direct Email</small>
-                  <a href="mailto:${escapeHtml(cfg.contact_email)}" style="color:var(--text); font-weight:700; text-decoration:none;">${escapeHtml(cfg.contact_email)}</a>
+                <div class="contact-info-card showcase-interactive">
+                  <div class="info-gfx-row">
+                    ${getInfoBadgeSvg('mail')}
+                    <div>
+                      <small>Direct Email</small>
+                      <a href="mailto:${escapeHtml(cfg.contact_email)}" style="color:var(--text); font-weight:700; text-decoration:none;">${escapeHtml(cfg.contact_email)}</a>
+                    </div>
+                  </div>
                 </div>
-                <div class="contact-info-card">
-                  <small>Phone / WhatsApp</small>
-                  <a href="${escapeHtml(formatTelHref(cfg.contact_phone))}" style="color:var(--text); font-weight:700; text-decoration:none;">${escapeHtml(cfg.contact_phone)}</a>
+                <div class="contact-info-card showcase-interactive">
+                  <div class="info-gfx-row">
+                    ${getInfoBadgeSvg('phone')}
+                    <div>
+                      <small>Phone / WhatsApp</small>
+                      <a href="${escapeHtml(formatTelHref(cfg.contact_phone))}" style="color:var(--text); font-weight:700; text-decoration:none;">${escapeHtml(cfg.contact_phone)}</a>
+                    </div>
+                  </div>
                 </div>
-                <div class="contact-info-card">
-                  <small>Studio Hours</small>
-                  <div>${escapeHtml(cfg.contact_hours)}</div>
+                <div class="contact-info-card showcase-interactive">
+                  <div class="info-gfx-row">
+                    ${getInfoBadgeSvg('clock')}
+                    <div>
+                      <small>Studio Hours</small>
+                      <div>${escapeHtml(cfg.contact_hours)}</div>
+                    </div>
+                  </div>
                 </div>
-                <div class="contact-info-card">
-                  <small>Social Channels</small>
-                  <div class="social-links" style="margin-top:8px;">
-                    <a href="${escapeHtml(sanitizeExternalUrl(cfg.instagram_url, 'https://instagram.com'))}" target="_blank" rel="noopener noreferrer" class="social-btn contact-social-btn" title="Instagram" aria-label="Instagram">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
-                    </a>
-                    <a href="${escapeHtml(sanitizeExternalUrl(cfg.facebook_url, 'https://facebook.com'))}" target="_blank" rel="noopener noreferrer" class="social-btn contact-social-btn" title="Facebook" aria-label="Facebook">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>
-                    </a>
-                    <a href="${escapeHtml(sanitizeExternalUrl(cfg.whatsapp_url, 'https://whatsapp.com'))}" target="_blank" rel="noopener noreferrer" class="social-btn contact-social-btn" title="WhatsApp" aria-label="WhatsApp">
-                      <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.031 2C6.508 2 2.022 6.486 2.02 12.008a9.95 9.95 0 0 0 1.335 4.994L1.94 22l5.125-1.344a9.98 9.98 0 0 0 4.963 1.31h.004c5.522 0 10.009-4.487 10.011-10.009A9.946 9.946 0 0 0 19.11 4.93 9.943 9.943 0 0 0 12.031 2zm5.822 14.122c-.246.693-1.425 1.324-1.976 1.404-.51.076-1.158.108-1.869-.118-.43-.137-.983-.32-1.693-.627-2.977-1.285-4.921-4.294-5.07-4.492-.149-.198-1.21-1.609-1.21-3.07s.765-2.181 1.036-2.478c.27-.297.59-.371.787-.371.196 0 .393.002.566.01.181.009.425-.069.664.506.246.592.838 2.043.911 2.192.074.149.123.322.025.52-.099.198-.148.322-.295.495-.148.173-.312.387-.445.52-.148.148-.302.309-.13.606.173.297.768 1.267 1.65 2.053 1.133 1.011 2.088 1.324 2.384 1.472.297.149.47.124.643-.074.173-.198.74-.864.938-1.161.198-.297.395-.247.667-.148.272.099 1.725.814 2.021.963.296.148.494.222.567.346.074.124.074.718-.172 1.411z"/></svg>
-                    </a>
+                <div class="contact-info-card showcase-interactive">
+                  <div class="info-gfx-row">
+                    ${getInfoBadgeSvg('share')}
+                    <div>
+                      <small>Social Channels</small>
+                      <div class="social-links" style="margin-top:8px;">
+                        <a href="${escapeHtml(sanitizeExternalUrl(cfg.instagram_url, 'https://instagram.com'))}" target="_blank" rel="noopener noreferrer" class="social-btn contact-social-btn" title="Instagram" aria-label="Instagram">
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+                        </a>
+                        <a href="${escapeHtml(sanitizeExternalUrl(cfg.facebook_url, 'https://facebook.com'))}" target="_blank" rel="noopener noreferrer" class="social-btn contact-social-btn" title="Facebook" aria-label="Facebook">
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>
+                        </a>
+                        <a href="${escapeHtml(sanitizeExternalUrl(cfg.whatsapp_url, 'https://whatsapp.com'))}" target="_blank" rel="noopener noreferrer" class="social-btn contact-social-btn" title="WhatsApp" aria-label="WhatsApp">
+                          <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.031 2C6.508 2 2.022 6.486 2.02 12.008a9.95 9.95 0 0 0 1.335 4.994L1.94 22l5.125-1.344a9.98 9.98 0 0 0 4.963 1.31h.004c5.522 0 10.009-4.487 10.011-10.009A9.946 9.946 0 0 0 19.11 4.93 9.943 9.943 0 0 0 12.031 2zm5.822 14.122c-.246.693-1.425 1.324-1.976 1.404-.51.076-1.158.108-1.869-.118-.43-.137-.983-.32-1.693-.627-2.977-1.285-4.921-4.294-5.07-4.492-.149-.198-1.21-1.609-1.21-3.07s.765-2.181 1.036-2.478c.27-.297.59-.371.787-.371.196 0 .393.002.566.01.181.009.425-.069.664.506.246.592.838 2.043.911 2.192.074.149.123.322.025.52-.099.198-.148.322-.295.495-.148.173-.312.387-.445.52-.148.148-.302.309-.13.606.173.297.768 1.267 1.65 2.053 1.133 1.011 2.088 1.324 2.384 1.472.297.149.47.124.643-.074.173-.198.74-.864.938-1.161.198-.297.395-.247.667-.148.272.099 1.725.814 2.021.963.296.148.494.222.567.346.074.124.074.718-.172 1.411z"/></svg>
+                        </a>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3209,52 +3359,55 @@ function recoverFromAppError() {
   render();
 }
 
-function bindHomeShowcaseInteractions() {
-  const hero = $('#hero-showcase');
-  const heroGrid = $('#hero-grid');
-  if (hero && heroGrid) {
-    hero.addEventListener('mousemove', (e) => {
-      const rect = hero.getBoundingClientRect();
-      const dx = ((e.clientX - rect.left) / rect.width - 0.5) * 14;
-      const dy = ((e.clientY - rect.top) / rect.height - 0.5) * 14;
-      heroGrid.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
-    });
-    hero.addEventListener('mouseleave', () => {
-      heroGrid.style.transform = 'translate(0px, 0px)';
+function bindShowcaseInteractions(viewKey) {
+  if (viewKey === 'home') {
+    const hero = $('#hero-showcase');
+    const heroGrid = $('#hero-grid');
+    if (hero && heroGrid) {
+      hero.addEventListener('mousemove', (e) => {
+        const rect = hero.getBoundingClientRect();
+        const dx = ((e.clientX - rect.left) / rect.width - 0.5) * 14;
+        const dy = ((e.clientY - rect.top) / rect.height - 0.5) * 14;
+        heroGrid.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+      });
+      hero.addEventListener('mouseleave', () => {
+        heroGrid.style.transform = 'translate(0px, 0px)';
+      });
+    }
+
+    const logoCard = $('#hero-logo-card');
+    if (logoCard) {
+      logoCard.addEventListener('click', () => {
+        logoCard.classList.toggle('snapped');
+      });
+    }
+
+    const readout = $('#cap-readout');
+    const capButtons = app.querySelectorAll('.cap-tag');
+    capButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const wasOn = btn.classList.contains('on');
+        capButtons.forEach((b) => b.classList.remove('on'));
+        if (!wasOn) {
+          btn.classList.add('on');
+          if (readout) readout.textContent = btn.dataset.cap || '';
+        } else if (readout) {
+          readout.textContent = 'Tap any discipline above to preview our core focus.';
+        }
+      });
     });
   }
-
-  const logoCard = $('#hero-logo-card');
-  if (logoCard) {
-    logoCard.addEventListener('click', () => {
-      logoCard.classList.toggle('snapped');
-    });
-  }
-
-  const readout = $('#cap-readout');
-  const capButtons = app.querySelectorAll('.cap-tag');
-  capButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const wasOn = btn.classList.contains('on');
-      capButtons.forEach((b) => b.classList.remove('on'));
-      if (!wasOn) {
-        btn.classList.add('on');
-        if (readout) readout.textContent = btn.dataset.cap || '';
-      } else if (readout) {
-        readout.textContent = 'Tap any discipline above to preview our core focus.';
-      }
-    });
-  });
 
   app.querySelectorAll('.showcase-interactive').forEach((card) => {
-    card.addEventListener('click', () => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('a, button, input, select, textarea, summary')) return;
       card.classList.toggle('is-active');
     });
   });
 
-  const currCard = $('#home-currency-card');
-  const currPill = $('#home-curr-pill');
-  if (currCard && currPill) {
+  app.querySelectorAll('[data-curr-card]').forEach((currCard) => {
+    const currPill = currCard.querySelector('.g-curr-pill');
+    if (!currPill) return;
     const labels = ['\u20B9 INR \u2194 $ USD', '\u20B9 INR \u00B7 India', '$ USD \u00B7 Global'];
     let labelIdx = 0;
     const cycleCurr = () => {
@@ -3262,8 +3415,11 @@ function bindHomeShowcaseInteractions() {
       currPill.textContent = labels[labelIdx];
     };
     currCard.addEventListener('mouseenter', cycleCurr);
-    currCard.addEventListener('click', cycleCurr);
-  }
+    currCard.addEventListener('click', (e) => {
+      if (e.target.closest('a, button')) return;
+      cycleCurr();
+    });
+  });
 }
 
 function render() {
@@ -3372,8 +3528,8 @@ function render() {
   app.innerHTML = contentHtml;
   restoreFormDrafts();
   enhanceCustomSelects(app);
-  if (viewKey === 'home') {
-    bindHomeShowcaseInteractions();
+  if (['home', 'about', 'services', 'contact'].includes(viewKey)) {
+    bindShowcaseInteractions(viewKey);
   }
 
   const nav = $('#navbar');
