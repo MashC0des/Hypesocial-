@@ -1451,32 +1451,110 @@ function getServiceBudgetLabel(service) {
   return getServiceDisplayPrice(service);
 }
 
+function getShowcaseUspGraphic(idx) {
+  if (idx === 0) {
+    return `
+      <svg viewBox="0 0 68 36" width="64" height="34" aria-hidden="true">
+        <circle cx="18" cy="18" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/>
+        <line x1="27.5" y1="18" x2="41.5" y2="18" stroke="#FF3B30" stroke-width="2.4" stroke-dasharray="4 4"/>
+        <circle class="g-node-r" cx="50" cy="18" r="8.5" fill="#FF3B30"/>
+      </svg>
+    `;
+  }
+  if (idx === 1) {
+    return `
+      <svg viewBox="0 0 84 36" width="78" height="34" aria-hidden="true">
+        <line x1="10" y1="18" x2="72" y2="18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity="0.28"/>
+        <circle cx="12" cy="18" r="3.8" fill="currentColor" opacity="0.5"/>
+        <circle cx="70" cy="18" r="3.8" fill="#FF3B30" opacity="0.35"/>
+        <circle class="g-sprint-dot" cx="12" cy="18" r="5.5" fill="#FF3B30"/>
+      </svg>
+    `;
+  }
+  if (idx === 2) {
+    return `<span class="g-curr-pill" id="home-curr-pill">&#8377; INR &harr; $ USD</span>`;
+  }
+  return `
+    <svg viewBox="0 0 74 36" width="70" height="34" aria-hidden="true">
+      <rect x="6" y="6" width="62" height="24" rx="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.6"/>
+      <circle cx="17" cy="18" r="3.5" fill="#22C55E"/>
+      <line x1="26" y1="15" x2="56" y2="15" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+      <line x1="26" y1="21" x2="44" y2="21" stroke="#FF3B30" stroke-width="2.2" stroke-linecap="round"/>
+    </svg>
+  `;
+}
+
+function getShowcaseFaqIcon(idx) {
+  const icons = [
+    '<polygon points="4,3 16,10 10,12 8,17" fill="none" stroke="var(--red)" stroke-width="1.8" stroke-linejoin="round"/>',
+    '<circle cx="10" cy="10" r="7" fill="none" stroke="var(--red)" stroke-width="1.8"/><circle cx="10" cy="10" r="2.5" fill="var(--red)"/>',
+    '<circle cx="10" cy="10" r="7" fill="none" stroke="var(--red)" stroke-width="1.8"/><ellipse cx="10" cy="10" rx="3" ry="7" fill="none" stroke="var(--red)" stroke-width="1.4"/><line x1="3" y1="10" x2="17" y2="10" stroke="var(--red)" stroke-width="1.4"/>',
+    '<line x1="4" y1="7" x2="16" y2="7" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="7" r="2" fill="var(--card-bg)" stroke="var(--red)" stroke-width="1.8"/><line x1="4" y1="13" x2="16" y2="13" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="13" r="2" fill="var(--card-bg)" stroke="var(--red)" stroke-width="1.8"/>'
+  ];
+  return `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">${icons[idx % icons.length]}</svg>`;
+}
+
 // ==============================================================================
 // 4. VIEWS (HOME, SERVICES, CONTACT, LOGIN, USER PANEL, ADMIN PANEL)
 // ==============================================================================
 const Views = {
   home: () => `
     <!-- High-Impact Editorial Hero -->
-    <section class="hero">
+    <section class="hero" id="hero-showcase">
+      <div class="hero-grid-bg" id="hero-grid" aria-hidden="true"></div>
+      <svg class="hero-bg-mark" viewBox="0 0 180 180" aria-hidden="true">
+        <circle cx="90" cy="90" r="70" fill="none" stroke="#0E0A09" stroke-width="2" stroke-dasharray="8 8"/>
+        <path d="M90 36 L98 78 L140 86 L98 94 L90 136 L82 94 L40 86 L82 78 Z" fill="none" stroke="#0E0A09" stroke-width="2.5"/>
+      </svg>
+
       <div class="wrap hero-in">
         <div>
-          <span class="hero-pill">Surat (HQ), Gujarat &middot; Global Reach &middot; Digital Growth Studio</span>
+          <span class="hero-pill">
+            <svg viewBox="0 0 24 24" width="14" height="14" class="star-spin" aria-hidden="true">
+              <path d="M12 2V22M3.34 7L20.66 17M20.66 7L3.34 17" stroke="#FF3B30" stroke-width="3" stroke-linecap="round"/>
+            </svg>
+            Surat (HQ), Gujarat &middot; Global Reach &middot; Digital Growth Studio
+          </span>
           <h1 class="tilt">Marketing People Talk About.</h1>
           <p class="lead">
             The Hype Social is a creative and performance marketing agency based in Surat, Gujarat. We build high-impact campaigns, brand identities, and digital launches for growing Indian and global brands.
           </p>
-          <div style="display:flex; gap:14px; margin-top:28px; flex-wrap:wrap;">
+
+          <div class="cap-strip">
+            <button type="button" class="cap-tag" data-cap="Reels &amp; short-form hooks engineered for saves and reach.">
+              <svg viewBox="0 0 18 18" width="14" height="14" aria-hidden="true"><rect x="2" y="3" width="14" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><polygon points="7.5,6.5 12,9 7.5,11.5" fill="currentColor"/></svg>
+              Reels
+            </button>
+            <button type="button" class="cap-tag" data-cap="Meta Ads campaigns tuned for leads, traffic, and ROAS.">
+              <svg viewBox="0 0 18 18" width="14" height="14" aria-hidden="true"><circle cx="9" cy="9" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="9" r="2.2" fill="currentColor"/></svg>
+              Meta Ads
+            </button>
+            <button type="button" class="cap-tag" data-cap="Distinct brand identities, palettes, and campaign visuals.">
+              <svg viewBox="0 0 18 18" width="14" height="14" aria-hidden="true"><path d="M9 2V16M3 5.5L15 12.5M15 5.5L3 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              Branding
+            </button>
+            <button type="button" class="cap-tag" data-cap="Search optimization and full-funnel growth strategy.">
+              <svg viewBox="0 0 18 18" width="14" height="14" aria-hidden="true"><polyline points="2,13 7,8 10.5,11 16,4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              SEO Growth
+            </button>
+          </div>
+          <div class="cap-readout" id="cap-readout">Tap any discipline above to preview our core focus.</div>
+
+          <div style="display:flex; gap:14px; margin-top:22px; flex-wrap:wrap;">
             <a class="btn w" href="#/services">Explore Services &amp; Pricing</a>
             <a class="btn" href="#/contact">Start a Project &rarr;</a>
           </div>
         </div>
 
         <!-- Glass Hero Card -->
-        <div class="hero-glass-card">
+        <div class="hero-glass-card" id="hero-logo-card" title="Click to align card">
           <div style="background:#FFFFFF; border-radius:8px; padding:22px 18px; box-shadow:0 4px 16px rgba(0,0,0,0.06);">
             <img src="images/logo-cropped.png" alt="The Hype Social" style="max-height:115px; width:auto; max-width:100%; display:block; margin:0 auto; object-fit:contain;">
           </div>
-          <div class="hubs-tag">Surat, Gujarat</div>
+          <div class="hubs-tag">
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 1.5C5.5 1.5 3.5 3.5 3.5 6C3.5 9.5 8 14.5 8 14.5C8 14.5 12.5 9.5 12.5 6C12.5 3.5 10.5 1.5 8 1.5Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8" cy="6" r="1.5" fill="currentColor"/></svg>
+            Surat, Gujarat
+          </div>
         </div>
       </div>
     </section>
@@ -1484,20 +1562,48 @@ const Views = {
     <!-- How It Works (3 Steps) -->
     <section>
       <div class="wrap">
-        <h2>How We Work</h2>
+        <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:24px; flex-wrap:wrap; gap:10px;">
+          <h2 style="margin:0;">How We Work</h2>
+          <small style="color:var(--red); font-weight:700;">Hover or tap any step</small>
+        </div>
         <div class="three-col">
-          <div class="card step-card">
-            <div class="headline" style="font-size:42px; color:var(--red);">01</div>
+          <div class="card step-card showcase-interactive">
+            <div class="gfx-box">
+              <span class="headline" style="font-size:34px; color:var(--red); line-height:1;">01</span>
+              <svg viewBox="0 0 88 52" width="84" height="48" aria-hidden="true">
+                <rect class="g-stack-back" x="12" y="12" width="38" height="28" rx="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.45"/>
+                <rect class="g-stack-front" x="34" y="8" width="42" height="32" rx="6" fill="#FF3B30" stroke="#0E0A09" stroke-width="2"/>
+                <line x1="42" y1="20" x2="66" y2="20" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/>
+                <line x1="42" y1="27" x2="58" y2="27" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" opacity="0.82"/>
+              </svg>
+            </div>
             <h3>Pick A Service</h3>
             <p>Explore our agency services and transparent monthly and project packages tailored to your stage of growth.</p>
           </div>
-          <div class="card step-card">
-            <div class="headline" style="font-size:42px; color:var(--red);">02</div>
+          <div class="card step-card showcase-interactive">
+            <div class="gfx-box">
+              <span class="headline" style="font-size:34px; color:var(--red); line-height:1;">02</span>
+              <svg viewBox="0 0 88 52" width="84" height="48" aria-hidden="true">
+                <rect x="20" y="7" width="48" height="38" rx="6" fill="none" stroke="currentColor" stroke-width="2"/>
+                <line x1="30" y1="18" x2="58" y2="18" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.48"/>
+                <line x1="38" y1="28" x2="58" y2="28" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.48"/>
+                <line x1="38" y1="36" x2="54" y2="36" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.48"/>
+                <polyline class="g-check" points="28,27 31,30 35,24" fill="none" stroke="#FF3B30" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                <polyline class="g-check" points="28,35 31,38 35,32" fill="none" stroke="#FF3B30" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
             <h3>Share Your Brief</h3>
             <p>Send a quick inquiry or sign into your client portal to share campaign goals, timelines, and deliverables with our team.</p>
           </div>
-          <div class="card step-card">
-            <div class="headline" style="font-size:42px; color:var(--red);">03</div>
+          <div class="card step-card showcase-interactive">
+            <div class="gfx-box">
+              <span class="headline" style="font-size:34px; color:var(--red); line-height:1;">03</span>
+              <svg viewBox="0 0 88 52" width="84" height="48" aria-hidden="true">
+                <line x1="12" y1="42" x2="76" y2="42" stroke="currentColor" stroke-width="1.6" opacity="0.28"/>
+                <polyline class="g-chart" points="14,38 34,28 50,31 72,11" fill="none" stroke="#FF3B30" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="72" cy="11" r="4.5" fill="#FF3B30"/>
+              </svg>
+            </div>
             <h3>Launch &amp; Track</h3>
             <p>Collaborate with our creative directors, review campaign milestones, and track approvals directly from your dashboard.</p>
           </div>
@@ -1549,9 +1655,12 @@ const Views = {
           <a class="btn sm w" href="#/about">About &amp; FAQ &rarr;</a>
         </div>
         <div class="four-col">
-          ${AGENCY_USPS.map(u => `
-            <div class="card usp-card">
-              <span class="usp-label">${escapeHtml(u.tag)}</span>
+          ${AGENCY_USPS.map((u, idx) => `
+            <div class="card usp-card showcase-interactive" ${idx === 2 ? 'id="home-currency-card"' : ''}>
+              <div class="gfx-box" style="height:52px;">
+                <span class="usp-label" style="margin:0;">${escapeHtml(u.tag)}</span>
+                ${getShowcaseUspGraphic(idx)}
+              </div>
               <h3>${escapeHtml(u.title)}</h3>
               <p style="font-size:14px; opacity:0.88; margin:0;">${escapeHtml(u.desc)}</p>
             </div>
@@ -1571,9 +1680,14 @@ const Views = {
           <a class="btn sm w" href="#/about">All FAQs &rarr;</a>
         </div>
         <div class="faq-list">
-          ${AGENCY_FAQS.slice(0, 4).map(f => `
+          ${AGENCY_FAQS.slice(0, 4).map((f, idx) => `
             <details class="faq-item">
-              <summary>${escapeHtml(f.q)}</summary>
+              <summary>
+                <span class="faq-q-wrap">
+                  <span class="faq-icon-badge">${getShowcaseFaqIcon(idx)}</span>
+                  <span>${escapeHtml(f.q)}</span>
+                </span>
+              </summary>
               <div class="faq-body">${escapeHtml(f.a)}</div>
             </details>
           `).join('')}
@@ -1585,9 +1699,15 @@ const Views = {
     <section style="padding-top:16px;">
       <div class="wrap">
         <div class="cta-banner">
-          <div>
-            <h2>Ready To Launch Your Next Campaign?</h2>
-            <p style="margin-top:8px; opacity:0.85;">Tell us about your brand and goals. Our Surat &amp; global team replies within 24 hours.</p>
+          <div class="cta-brand-wrap">
+            <svg viewBox="0 0 48 48" width="44" height="44" class="star-spin" style="flex-shrink:0;" aria-hidden="true">
+              <circle cx="24" cy="24" r="22" fill="var(--red-soft)" stroke="var(--red)" stroke-width="1.5"/>
+              <path d="M24 11V37M12.7 17.5L35.3 30.5M35.3 17.5L12.7 30.5" stroke="#FF3B30" stroke-width="3.2" stroke-linecap="round"/>
+            </svg>
+            <div>
+              <h2>Ready To Launch Your Next Campaign?</h2>
+              <p style="margin-top:8px; opacity:0.85;">Tell us about your brand and goals. Our Surat &amp; global team replies within 24 hours.</p>
+            </div>
           </div>
           <div style="display:flex; gap:12px; flex-wrap:wrap;">
             <a class="btn c" href="#/contact">Contact Us &rarr;</a>
@@ -3092,6 +3212,63 @@ function recoverFromAppError() {
   render();
 }
 
+function bindHomeShowcaseInteractions() {
+  const hero = $('#hero-showcase');
+  const heroGrid = $('#hero-grid');
+  if (hero && heroGrid) {
+    hero.addEventListener('mousemove', (e) => {
+      const rect = hero.getBoundingClientRect();
+      const dx = ((e.clientX - rect.left) / rect.width - 0.5) * 14;
+      const dy = ((e.clientY - rect.top) / rect.height - 0.5) * 14;
+      heroGrid.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    });
+    hero.addEventListener('mouseleave', () => {
+      heroGrid.style.transform = 'translate(0px, 0px)';
+    });
+  }
+
+  const logoCard = $('#hero-logo-card');
+  if (logoCard) {
+    logoCard.addEventListener('click', () => {
+      logoCard.classList.toggle('snapped');
+    });
+  }
+
+  const readout = $('#cap-readout');
+  const capButtons = app.querySelectorAll('.cap-tag');
+  capButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const wasOn = btn.classList.contains('on');
+      capButtons.forEach((b) => b.classList.remove('on'));
+      if (!wasOn) {
+        btn.classList.add('on');
+        if (readout) readout.textContent = btn.dataset.cap || '';
+      } else if (readout) {
+        readout.textContent = 'Tap any discipline above to preview our core focus.';
+      }
+    });
+  });
+
+  app.querySelectorAll('.showcase-interactive').forEach((card) => {
+    card.addEventListener('click', () => {
+      card.classList.toggle('is-active');
+    });
+  });
+
+  const currCard = $('#home-currency-card');
+  const currPill = $('#home-curr-pill');
+  if (currCard && currPill) {
+    const labels = ['\u20B9 INR \u2194 $ USD', '\u20B9 INR \u00B7 India', '$ USD \u00B7 Global'];
+    let labelIdx = 0;
+    const cycleCurr = () => {
+      labelIdx = (labelIdx + 1) % labels.length;
+      currPill.textContent = labels[labelIdx];
+    };
+    currCard.addEventListener('mouseenter', cycleCurr);
+    currCard.addEventListener('click', cycleCurr);
+  }
+}
+
 function render() {
   if (isBrowserOffline()) {
     state.isOffline = true;
@@ -3198,6 +3375,9 @@ function render() {
   app.innerHTML = contentHtml;
   restoreFormDrafts();
   enhanceCustomSelects(app);
+  if (viewKey === 'home') {
+    bindHomeShowcaseInteractions();
+  }
 
   const nav = $('#navbar');
   if (nav) {
