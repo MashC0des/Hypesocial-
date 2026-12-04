@@ -1562,10 +1562,7 @@ const Views = {
     <!-- How It Works (3 Steps) -->
     <section>
       <div class="wrap">
-        <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:24px; flex-wrap:wrap; gap:10px;">
-          <h2 style="margin:0;">How We Work</h2>
-          <small style="color:var(--red); font-weight:700;">Hover or tap any step</small>
-        </div>
+        <h2>How We Work</h2>
         <div class="three-col">
           <div class="card step-card showcase-interactive">
             <div class="gfx-box">
