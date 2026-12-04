@@ -333,8 +333,17 @@ function sanitizeInputText(value, maxLen = 500) {
     .slice(0, maxLen);
 }
 
+function sanitizeEmailInput(value) {
+  return String(value ?? '')
+    .replace(/[\s\u00A0\u200B-\u200D\uFEFF\u0000-\u001F\u007F]+/g, '')
+    .replace(/<\s*\/?\s*script[^>]*>/gi, '')
+    .toLowerCase()
+    .slice(0, 160);
+}
+
 function isValidEmail(email) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email || '').trim());
+  const clean = sanitizeEmailInput(email);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
 }
 
 function getSafeUserError(err, fallback = 'Action could not be completed. Please try again.') {
@@ -1284,8 +1293,15 @@ async function initApp() {
 
       const sessionTask = (async () => {
         const { data: sessionData } = await state.supabase.auth.getSession();
-        if (sessionData?.session?.user) {
-          await syncUserProfile(sessionData.session.user);
+        let activeUser = sessionData?.session?.user || null;
+        if (!activeUser && isAuthCallbackUrl()) {
+          // Allow Supabase URL token/PKCE listener a moment to finalize session exchange
+          await new Promise(r => setTimeout(r, 350));
+          const retrySession = await state.supabase.auth.getSession();
+          activeUser = retrySession?.data?.session?.user || null;
+        }
+        if (activeUser) {
+          await syncUserProfile(activeUser);
           if (state.currentUser && (state.passwordRecoveryPending || isRecoveryCallbackUrl())) {
             state.passwordRecoveryPending = true;
             if (typeof window !== 'undefined' && window.history?.replaceState && typeof location.search === 'string' && location.search) {
@@ -1865,7 +1881,7 @@ const Views = {
                   <button type="button" class="btn w" style="width:100%;" onclick="toggleAuthTab('login')">Back to Sign In</button>
                 </div>
               ` : `
-                <form id="forgot-form" onsubmit="handleForgotPassword(event)">
+                <form id="forgot-form" novalidate onsubmit="handleForgotPassword(event)">
                   <label>Account Gmail / Email Address</label>
                   <input id="forgot-email" type="email" required maxlength="160" autocomplete="email" value="${escapeHtml(prefillForgot)}" placeholder="yourname@gmail.com">
                   <button id="forgot-btn" class="btn c" style="width:100%; margin-top:20px;" type="submit">Send Reset Link &amp; Open Gmail &rarr;</button>
@@ -3280,8 +3296,8 @@ function toggleAuthTab(tab) {
 }
 
 function openForgotPasswordTab() {
-  const typedEmail = sanitizeInputText($('#auth-email')?.value || readDraftField('auth-email') || '', 160);
-  state.forgotPrefillEmail = typedEmail;
+  const typedEmail = sanitizeEmailInput($('#auth-email')?.value || readDraftField('auth-email') || '');
+  state.forgotPrefillEmail = isValidEmail(typedEmail) ? typedEmail : '';
   state.authTab = 'forgot';
   state.authNotice = '';
   state.resetSentEmail = '';
@@ -3289,7 +3305,7 @@ function openForgotPasswordTab() {
 }
 
 function getGmailInboxUrl(email) {
-  const cleanEmail = sanitizeInputText(email, 160).toLowerCase();
+  const cleanEmail = sanitizeEmailInput(email);
   return `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(cleanEmail)}`;
 }
 
@@ -3310,9 +3326,12 @@ async function handleForgotPassword(e) {
     return;
   }
 
-  const email = sanitizeInputText($('#forgot-email')?.value, 160).toLowerCase();
+  const emailEl = $('#forgot-email');
+  const email = sanitizeEmailInput(emailEl?.value);
+  if (emailEl) emailEl.value = email;
   if (!isValidEmail(email)) {
-    state.authNotice = 'Please enter a valid Gmail / email address.';
+    state.forgotPrefillEmail = email;
+    state.authNotice = 'Please enter a valid Gmail / email address (for example: name@gmail.com).';
     render();
     return;
   }
@@ -3324,12 +3343,21 @@ async function handleForgotPassword(e) {
   }
 
   try {
-    const redirectTo = `${window.location.origin}/?recovery=1`;
-    const { error } = await state.supabase.auth.resetPasswordForEmail(email, { redirectTo });
+    const redirectTo = window.location.origin;
+    let { error } = await state.supabase.auth.resetPasswordForEmail(email, { redirectTo });
+    if (error && String(error.message || '').toLowerCase().includes('redirect')) {
+      const retry = await state.supabase.auth.resetPasswordForEmail(email);
+      error = retry.error;
+    }
     recordRateHit('forgot', 3, 120000, 60000);
 
     if (error) {
-      state.authNotice = getSafeUserError(error, 'Could not send reset email right now. Please try again in a minute.');
+      const errLower = String(error.message || '').toLowerCase();
+      if (errLower.includes('invalid') && errLower.includes('email')) {
+        state.authNotice = 'Please enter a valid Gmail address (check spelling or extra spaces).';
+      } else {
+        state.authNotice = getSafeUserError(error, 'Could not send reset email right now. Please try again in a minute.');
+      }
       render();
       return;
     }
