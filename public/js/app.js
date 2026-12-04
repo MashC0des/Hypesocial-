@@ -303,6 +303,9 @@ const state = {
   editingBriefStatusId: null,
   authTab: 'login',
   authNotice: '',
+  resetSentEmail: '',
+  forgotPrefillEmail: '',
+  passwordRecoveryPending: false,
   authBusy: false,
   contactSubmitted: false,
   preselectedService: ''
@@ -922,13 +925,23 @@ async function verifySessionActive(force = false) {
   return sessionVerifyInFlight;
 }
 
+function isRecoveryCallbackUrl() {
+  const hash = location.hash || '';
+  const search = typeof location.search === 'string' ? location.search : '';
+  return (
+    hash.includes('type=recovery') ||
+    search.includes('recovery=1') ||
+    search.includes('type=recovery')
+  );
+}
+
 function isAuthCallbackUrl() {
   const hash = location.hash || '';
   const search = typeof location.search === 'string' ? location.search : '';
   return (
     hash.includes('access_token=') ||
     hash.includes('refresh_token=') ||
-    hash.includes('type=recovery') ||
+    isRecoveryCallbackUrl() ||
     hash.includes('error_description=') ||
     search.includes('code=') ||
     search.includes('error_description=')
@@ -1186,6 +1199,9 @@ async function initApp() {
   try {
     restoreSessionNavState();
     hydratePublicCache();
+    if (isRecoveryCallbackUrl()) {
+      state.passwordRecoveryPending = true;
+    }
     const urlAuthErr = readAuthErrorFromUrl();
     if (urlAuthErr) {
       state.authNotice = sanitizeInputText(urlAuthErr, 240);
@@ -1210,6 +1226,9 @@ async function initApp() {
 
         state.supabase.auth.onAuthStateChange(async (event, session) => {
           if (state.authBusy) return;
+          if (event === 'PASSWORD_RECOVERY') {
+            state.passwordRecoveryPending = true;
+          }
           if (session?.user) {
             clearRateEntry('login');
             const prevUser = state.currentUser;
@@ -1217,6 +1236,14 @@ async function initApp() {
             const callbackPending = isAuthCallbackUrl();
             await syncUserProfile(session.user);
             if (!state.currentUser) {
+              render();
+              return;
+            }
+            if (state.passwordRecoveryPending) {
+              if (typeof window !== 'undefined' && window.history?.replaceState && typeof location.search === 'string' && location.search) {
+                window.history.replaceState(null, '', '/#/reset-password');
+              }
+              replaceHashSilently('#/reset-password');
               render();
               return;
             }
@@ -1259,11 +1286,17 @@ async function initApp() {
         const { data: sessionData } = await state.supabase.auth.getSession();
         if (sessionData?.session?.user) {
           await syncUserProfile(sessionData.session.user);
-          if (state.currentUser && isAuthCallbackUrl()) {
+          if (state.currentUser && (state.passwordRecoveryPending || isRecoveryCallbackUrl())) {
+            state.passwordRecoveryPending = true;
+            if (typeof window !== 'undefined' && window.history?.replaceState && typeof location.search === 'string' && location.search) {
+              window.history.replaceState(null, '', '/#/reset-password');
+            }
+            replaceHashSilently('#/reset-password');
+          } else if (state.currentUser && isAuthCallbackUrl()) {
             state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
             replaceHashSilently('#/portal');
           }
-          if (state.currentUser) {
+          if (state.currentUser && !state.passwordRecoveryPending) {
             await loadProtectedData();
           }
         } else if (urlAuthErr) {
@@ -1798,62 +1831,135 @@ const Views = {
   login: (notice = '') => {
     const activeNotice = (typeof notice === 'string' ? notice.trim() : '') || state.authNotice;
     const isLogin = state.authTab === 'login';
+    const isForgot = state.authTab === 'forgot';
+    const prefillForgot = state.forgotPrefillEmail || readDraftField('auth-email') || '';
+    const gmailInboxHref = state.resetSentEmail
+      ? `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(state.resetSentEmail)}`
+      : 'https://mail.google.com';
     return `
       <section>
         <div class="wrap" style="max-width:520px;">
           <div class="glass-panel accent-top">
             <div style="text-align:center; margin-bottom:24px;">
-              <h1 style="font-size:clamp(34px, 5vw, 48px); margin-bottom:8px;">${isLogin ? 'Welcome Back' : 'Create Account'}</h1>
+              <h1 style="font-size:clamp(34px, 5vw, 48px); margin-bottom:8px;">
+                ${isForgot ? 'Reset Password' : (isLogin ? 'Welcome Back' : 'Create Account')}
+              </h1>
               <p style="margin:0; font-size:14px; opacity:0.8;">
-                ${isLogin ? 'Sign in to access your Hype Social dashboard.' : 'Register your brand account to submit and track campaign briefs.'}
+                ${isForgot
+                  ? 'Enter your Gmail or account email address to receive a password reset link.'
+                  : (isLogin ? 'Sign in to access your Hype Social dashboard.' : 'Register your brand account to submit and track campaign briefs.')}
               </p>
             </div>
 
             ${activeNotice ? `<div class="alert-banner info">${escapeHtml(activeNotice)}</div>` : ''}
 
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:22px;">
-              <button id="tab-login" class="btn sm ${isLogin ? 'c' : 'w'}" style="width:100%;" onclick="toggleAuthTab('login')">Sign In</button>
-              <button id="tab-reg" class="btn sm ${isLogin ? 'w' : 'c'}" style="width:100%;" onclick="toggleAuthTab('reg')">Sign Up</button>
-            </div>
+            ${isForgot ? `
+              ${state.resetSentEmail ? `
+                <div class="alert-banner success" style="margin-bottom:18px;">
+                  Password reset link sent to <b>${escapeHtml(state.resetSentEmail)}</b>. Opening your Gmail inbox so you can click the link and set a new password.
+                </div>
+                <div style="display:flex; flex-direction:column; gap:10px;">
+                  <a id="open-gmail-btn" class="btn c" href="${escapeHtml(gmailInboxHref)}" rel="noopener noreferrer" style="width:100%; justify-content:center;">
+                    Open Gmail (${escapeHtml(state.resetSentEmail)}) &rarr;
+                  </a>
+                  <button type="button" class="btn w" style="width:100%;" onclick="toggleAuthTab('login')">Back to Sign In</button>
+                </div>
+              ` : `
+                <form id="forgot-form" onsubmit="handleForgotPassword(event)">
+                  <label>Account Gmail / Email Address</label>
+                  <input id="forgot-email" type="email" required maxlength="160" autocomplete="email" value="${escapeHtml(prefillForgot)}" placeholder="yourname@gmail.com">
+                  <button id="forgot-btn" class="btn c" style="width:100%; margin-top:20px;" type="submit">Send Reset Link &amp; Open Gmail &rarr;</button>
+                </form>
+                <div style="margin-top:14px; text-align:center;">
+                  <button type="button" class="btn sm w" style="width:100%;" onclick="toggleAuthTab('login')">Back to Sign In</button>
+                </div>
+              `}
+            ` : `
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:22px;">
+                <button id="tab-login" class="btn sm ${isLogin ? 'c' : 'w'}" style="width:100%;" onclick="toggleAuthTab('login')">Sign In</button>
+                <button id="tab-reg" class="btn sm ${isLogin ? 'w' : 'c'}" style="width:100%;" onclick="toggleAuthTab('reg')">Sign Up</button>
+              </div>
 
-            <!-- Sign In Form -->
-            <form id="login-form" style="display:${isLogin ? 'block' : 'none'};" onsubmit="handleLogin(event)">
-              <label>Email Address</label>
-              <input id="auth-email" type="email" required maxlength="160" autocomplete="email" placeholder="you@company.com">
-              <label>Password</label>
-              <input id="auth-pass" type="password" required maxlength="128" autocomplete="current-password" placeholder="Enter your password">
-              <button id="login-btn" class="btn c" style="width:100%; margin-top:22px;" type="submit">Sign In</button>
-            </form>
+              <!-- Sign In Form -->
+              <form id="login-form" style="display:${isLogin ? 'block' : 'none'};" onsubmit="handleLogin(event)">
+                <label>Email Address</label>
+                <input id="auth-email" type="email" required maxlength="160" autocomplete="email" placeholder="you@company.com">
+                <div style="display:flex; justify-content:space-between; align-items:baseline; margin:16px 0 6px;">
+                  <label for="auth-pass" style="margin:0;">Password</label>
+                  <button type="button" id="forgot-link-btn" onclick="openForgotPasswordTab()" style="background:none; border:none; padding:0; color:var(--red); font:700 12px 'DM Sans', sans-serif; cursor:pointer; text-decoration:underline;">Forgot Password?</button>
+                </div>
+                <input id="auth-pass" type="password" required maxlength="128" autocomplete="current-password" placeholder="Enter your password">
+                <button id="login-btn" class="btn c" style="width:100%; margin-top:22px;" type="submit">Sign In</button>
+              </form>
 
-            <!-- Sign Up Form -->
-            <form id="reg-form" style="display:${isLogin ? 'none' : 'block'};" onsubmit="handleRegister(event)">
-              <label>Full Name</label>
-              <input id="reg-name" required maxlength="120" autocomplete="name" placeholder="Your full name">
-              <label>Business / Brand Name</label>
-              <input id="reg-co" required maxlength="150" autocomplete="organization" placeholder="Your business or brand name">
-              <label>Business Description</label>
-              <textarea id="reg-biz-desc" rows="2" required maxlength="600" placeholder="Briefly describe your business, products, or target audience"></textarea>
-              <label>Email Address</label>
-              <input id="reg-email" type="email" required maxlength="160" autocomplete="email" placeholder="you@company.com">
-              <label>Password (min 6 characters)</label>
-              <input id="reg-pass" type="password" required minlength="6" maxlength="128" autocomplete="new-password" placeholder="Create a password">
-              <button id="reg-btn" class="btn c" style="width:100%; margin-top:22px;" type="submit">Create Account</button>
-            </form>
+              <!-- Sign Up Form -->
+              <form id="reg-form" style="display:${isLogin ? 'none' : 'block'};" onsubmit="handleRegister(event)">
+                <label>Full Name</label>
+                <input id="reg-name" required maxlength="120" autocomplete="name" placeholder="Your full name">
+                <label>Business / Brand Name</label>
+                <input id="reg-co" required maxlength="150" autocomplete="organization" placeholder="Your business or brand name">
+                <label>Business Description</label>
+                <textarea id="reg-biz-desc" rows="2" required maxlength="600" placeholder="Briefly describe your business, products, or target audience"></textarea>
+                <label>Email Address</label>
+                <input id="reg-email" type="email" required maxlength="160" autocomplete="email" placeholder="you@company.com">
+                <label>Password (min 6 characters)</label>
+                <input id="reg-pass" type="password" required minlength="6" maxlength="128" autocomplete="new-password" placeholder="Create a password">
+                <button id="reg-btn" class="btn c" style="width:100%; margin-top:22px;" type="submit">Create Account</button>
+              </form>
 
-            <div class="auth-divider">or continue with</div>
-            <div class="oauth-grid">
-              <button type="button" class="oauth-btn" onclick="handleOAuthLogin('google')">
-                <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-                  <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.2-1.4 3.6-5.5 3.6-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.6-2.5C16.8 3.1 14.6 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12S6.6 21.8 12 21.8c6.9 0 9.6-4.8 9.6-7.3 0-.5-.1-.9-.1-1.3H12z"/>
-                </svg>
-                <span>Continue with Google</span>
-              </button>
-            </div>
+              <div class="auth-divider">or continue with</div>
+              <div class="oauth-grid">
+                <button type="button" class="oauth-btn" onclick="handleOAuthLogin('google')">
+                  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.2-1.4 3.6-5.5 3.6-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.6-2.5C16.8 3.1 14.6 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12S6.6 21.8 12 21.8c6.9 0 9.6-4.8 9.6-7.3 0-.5-.1-.9-.1-1.3H12z"/>
+                  </svg>
+                  <span>Continue with Google</span>
+                </button>
+              </div>
+            `}
           </div>
         </div>
       </section>
     `;
   },
+
+  resetPassword: () => `
+    <section>
+      <div class="wrap" style="max-width:520px;">
+        <div class="glass-panel accent-top">
+          ${state.authInitializing ? `
+            <div style="text-align:center; padding:24px 0;">
+              <h2 style="margin-bottom:8px;">Verifying Recovery Link</h2>
+              <p style="margin:0; opacity:0.8;">Confirming your reset token securely...</p>
+            </div>
+          ` : state.currentUser ? `
+            <div style="text-align:center; margin-bottom:24px;">
+              <span class="badge" style="margin-bottom:10px;">Account Recovery</span>
+              <h1 style="font-size:clamp(30px, 5vw, 44px); margin-bottom:8px;">Set New Password</h1>
+              <p style="margin:0; font-size:14px; opacity:0.8;">
+                Enter a strong new password for <b>${escapeHtml(state.currentUser.email)}</b>.
+              </p>
+            </div>
+            ${state.authNotice ? `<div class="alert-banner info">${escapeHtml(state.authNotice)}</div>` : ''}
+            <form id="reset-password-form" onsubmit="handleResetPasswordSubmit(event)">
+              <label>New Password (min 6 characters)</label>
+              <input id="reset-pass" type="password" required minlength="6" maxlength="128" autocomplete="new-password" placeholder="Enter new password">
+              <label>Confirm New Password</label>
+              <input id="reset-pass-confirm" type="password" required minlength="6" maxlength="128" autocomplete="new-password" placeholder="Re-enter new password">
+              <button id="reset-pass-btn" class="btn c" style="width:100%; margin-top:22px;" type="submit">Update Password &amp; Continue</button>
+            </form>
+          ` : `
+            <div style="text-align:center; padding:14px 0;">
+              <span class="badge" style="margin-bottom:10px;">Recovery Expired</span>
+              <h2 style="margin-bottom:8px;">Reset Link Expired</h2>
+              <p style="opacity:0.82; margin-bottom:20px;">This password reset link is invalid or has expired. Request a new reset link to your Gmail inbox.</p>
+              <button type="button" class="btn c" onclick="openForgotPasswordTab(); location.hash='#/login';">Request New Reset Link &rarr;</button>
+            </div>
+          `}
+        </div>
+      </div>
+    </section>
+  `,
 
   profile: () => {
     if (!state.currentUser) {
@@ -3002,16 +3108,20 @@ function render() {
 
   const callbackPending = isAuthCallbackUrl();
   const { route, params } = getHashInfo();
-  const validRoutes = ['home', 'services', 'about', 'contact', 'login', 'portal'];
+  const validRoutes = ['home', 'services', 'about', 'contact', 'login', 'portal', 'reset-password'];
   let viewKey = validRoutes.includes(route) ? route : 'notFound';
 
   if (state.appError) {
     viewKey = 'error';
+  } else if (state.passwordRecoveryPending) {
+    viewKey = 'resetPassword';
   } else if (callbackPending && !validRoutes.includes(route)) {
     viewKey = 'home';
   } else if (!location.hash || location.hash === '#' || location.hash === '#/') {
     viewKey = 'home';
     replaceHashSilently('#/home');
+  } else if (route === 'reset-password') {
+    viewKey = 'resetPassword';
   } else if (!validRoutes.includes(route)) {
     viewKey = 'notFound';
   }
@@ -3025,7 +3135,7 @@ function render() {
     }
     viewKey = 'login';
     replaceHashSilently('#/login');
-  } else if (viewKey === 'login' && state.currentUser) {
+  } else if (viewKey === 'login' && state.currentUser && !state.passwordRecoveryPending) {
     viewKey = 'portal';
     if (!state.portalView) {
       state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
@@ -3165,7 +3275,141 @@ function switchAdminTab(tab) {
 function toggleAuthTab(tab) {
   state.authTab = tab;
   state.authNotice = '';
+  state.resetSentEmail = '';
   render();
+}
+
+function openForgotPasswordTab() {
+  const typedEmail = sanitizeInputText($('#auth-email')?.value || readDraftField('auth-email') || '', 160);
+  state.forgotPrefillEmail = typedEmail;
+  state.authTab = 'forgot';
+  state.authNotice = '';
+  state.resetSentEmail = '';
+  render();
+}
+
+function getGmailInboxUrl(email) {
+  const cleanEmail = sanitizeInputText(email, 160).toLowerCase();
+  return `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(cleanEmail)}`;
+}
+
+async function handleForgotPassword(e) {
+  e.preventDefault();
+  if (!requireOnlineConnection()) return;
+  const ready = await ensureSupabaseReady();
+  if (!ready) {
+    state.authNotice = 'Unable to load authentication service. Please refresh the page and check your internet connection.';
+    render();
+    return;
+  }
+
+  const waitSec = getRateLimitWaitSeconds('forgot', 3, 120000);
+  if (waitSec > 0) {
+    state.authNotice = `Please wait ${waitSec} seconds before requesting another password reset email.`;
+    render();
+    return;
+  }
+
+  const email = sanitizeInputText($('#forgot-email')?.value, 160).toLowerCase();
+  if (!isValidEmail(email)) {
+    state.authNotice = 'Please enter a valid Gmail / email address.';
+    render();
+    return;
+  }
+
+  const btn = $('#forgot-btn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Sending Reset Link...';
+  }
+
+  try {
+    const redirectTo = `${window.location.origin}/?recovery=1`;
+    const { error } = await state.supabase.auth.resetPasswordForEmail(email, { redirectTo });
+    recordRateHit('forgot', 3, 120000, 60000);
+
+    if (error) {
+      state.authNotice = getSafeUserError(error, 'Could not send reset email right now. Please try again in a minute.');
+      render();
+      return;
+    }
+
+    state.authNotice = '';
+    state.resetSentEmail = email;
+    const gmailUrl = getGmailInboxUrl(email);
+    showToast(`Reset link sent to ${email}! Redirecting to Gmail...`);
+    render();
+
+    if (email.endsWith('@gmail.com') || email.endsWith('@googlemail.com')) {
+      setTimeout(() => {
+        if (window.location?.assign) {
+          window.location.assign(gmailUrl);
+        }
+      }, 1100);
+    }
+  } catch (err) {
+    state.authNotice = getSafeUserError(err, 'Unable to send reset link. Please check your connection.');
+    render();
+  } finally {
+    const activeBtn = $('#forgot-btn');
+    if (activeBtn) {
+      activeBtn.disabled = false;
+      activeBtn.textContent = 'Send Reset Link & Open Gmail →';
+    }
+  }
+}
+
+async function handleResetPasswordSubmit(e) {
+  e.preventDefault();
+  if (!requireOnlineConnection()) return;
+  if (!state.supabase || !state.currentUser) return;
+
+  const newPass = $('#reset-pass')?.value || '';
+  const confirmPass = $('#reset-pass-confirm')?.value || '';
+  if (newPass.length < 6) {
+    state.authNotice = 'Password must be at least 6 characters.';
+    render();
+    return;
+  }
+  if (newPass !== confirmPass) {
+    state.authNotice = 'Passwords do not match. Please enter the same password twice.';
+    render();
+    return;
+  }
+
+  const btn = $('#reset-pass-btn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Updating Password...';
+  }
+
+  try {
+    const { error } = await state.supabase.auth.updateUser({ password: newPass });
+    if (error) {
+      state.authNotice = getSafeUserError(error, 'Could not update password. Please try requesting a fresh reset link.');
+      render();
+      return;
+    }
+
+    state.passwordRecoveryPending = false;
+    state.authNotice = '';
+    state.resetSentEmail = '';
+    await loadProtectedData();
+    showToast('Password updated successfully!');
+    state.portalView = state.currentUser.role === 'admin' ? 'admin' : 'user';
+    saveSessionNavState();
+    location.hash = '#/portal';
+    render();
+  } catch (err) {
+    state.authNotice = getSafeUserError(err, 'Password update failed. Please try again.');
+    render();
+  } finally {
+    const activeBtn = $('#reset-pass-btn');
+    if (activeBtn) {
+      activeBtn.disabled = false;
+      activeBtn.textContent = 'Update Password & Continue';
+    }
+  }
 }
 
 function isCustomPlanValue(val) {
