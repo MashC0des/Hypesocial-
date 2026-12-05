@@ -1644,7 +1644,7 @@ const Views = {
         <!-- Glass Hero Card -->
         <div class="hero-glass-card" id="hero-logo-card" title="Click to align card">
           <div style="background:#FFFFFF; border-radius:8px; padding:22px 18px; box-shadow:0 4px 16px rgba(0,0,0,0.06);">
-            <img src="images/logo-cropped.png" alt="The Hype Social" style="max-height:115px; width:auto; max-width:100%; display:block; margin:0 auto; object-fit:contain;">
+            <img src="images/logo-cropped.png" alt="The Hype Social — Digital Marketing Agency" width="230" height="115" decoding="async" style="max-height:115px; width:auto; max-width:100%; display:block; margin:0 auto; object-fit:contain;">
           </div>
           <div class="hubs-tag">
             <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 1.5C5.5 1.5 3.5 3.5 3.5 6C3.5 9.5 8 14.5 8 14.5C8 14.5 12.5 9.5 12.5 6C12.5 3.5 10.5 1.5 8 1.5Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8" cy="6" r="1.5" fill="currentColor"/></svg>
@@ -3565,6 +3565,7 @@ function render() {
 
   updateThemeIcon();
   updateFooterContact();
+  updatePageSeoMeta(viewKey, activePortalTab);
   const nextRouteKey = `${viewKey}:${activePortalTab}`;
   if (render.lastRouteKey !== nextRouteKey) {
     render.lastRouteKey = nextRouteKey;
@@ -3572,6 +3573,77 @@ function render() {
   } else if (prevScrollY > 0) {
     window.scrollTo(0, prevScrollY);
   }
+}
+
+const ROUTE_SEO_META = {
+  home: {
+    title: 'The Hype Social | Digital Marketing Agency in Surat, Gujarat',
+    description: 'The Hype Social is a creative and performance digital marketing agency in Surat, Gujarat offering social media management, Reels content, Meta Ads, branding & SEO.',
+    robots: 'index, follow'
+  },
+  services: {
+    title: 'Services & Pricing | The Hype Social — Surat, Gujarat',
+    description: 'Explore transparent monthly and project packages for Social Media Management, Content Creation, Creative Designing, Meta Ads, Branding & SEO starting at ₹4,000/month.',
+    robots: 'index, follow'
+  },
+  about: {
+    title: 'About & FAQ | The Hype Social Digital Marketing Studio',
+    description: 'Learn how The Hype Social works with Indian and global brands through focused 2–6 week creative & growth sprints, clear INR/USD pricing, and live brief tracking.',
+    robots: 'index, follow'
+  },
+  contact: {
+    title: 'Contact & Project Inquiry | The Hype Social (Surat, Gujarat)',
+    description: 'Start a campaign or request a custom marketing retainer from The Hype Social studio in Vesu, Surat, Gujarat. Replies within one business day.',
+    robots: 'index, follow'
+  },
+  login: {
+    title: 'Client Sign In & Portal | The Hype Social',
+    description: 'Sign in or create your free Client Portal account to submit project briefs and track campaign approvals with The Hype Social.',
+    robots: 'noindex, nofollow'
+  },
+  portal: {
+    title: 'Workspace Portal | The Hype Social',
+    description: 'Manage your marketing briefs, deliverables, and campaign updates in The Hype Social Workspace Portal.',
+    robots: 'noindex, nofollow'
+  },
+  resetPassword: {
+    title: 'Reset Password | The Hype Social',
+    description: 'Complete your account password reset for The Hype Social Client Portal.',
+    robots: 'noindex, nofollow'
+  },
+  notFound: {
+    title: 'Page Not Found | The Hype Social',
+    description: 'The requested page could not be found on The Hype Social.',
+    robots: 'noindex, nofollow'
+  },
+  error: {
+    title: 'Temporary Error | The Hype Social',
+    description: 'Temporary connection or application notice on The Hype Social.',
+    robots: 'noindex, nofollow'
+  }
+};
+
+function updatePageSeoMeta(viewKey, activePortalTab) {
+  let meta = ROUTE_SEO_META[viewKey] || ROUTE_SEO_META.home;
+  if (viewKey === 'portal' && activePortalTab === 'admin') {
+    meta = {
+      title: 'Agency Admin Panel | The Hype Social',
+      description: meta.description,
+      robots: 'noindex, nofollow'
+    };
+  }
+  document.title = meta.title;
+
+  const setMetaContent = (selector, value) => {
+    const el = document.querySelector(selector);
+    if (el && value) el.setAttribute('content', value);
+  };
+  setMetaContent('meta[name="description"]', meta.description);
+  setMetaContent('meta[name="robots"]', meta.robots);
+  setMetaContent('meta[property="og:title"]', meta.title);
+  setMetaContent('meta[property="og:description"]', meta.description);
+  setMetaContent('meta[name="twitter:title"]', meta.title);
+  setMetaContent('meta[name="twitter:description"]', meta.description);
 }
 
 function updateFooterContact() {
